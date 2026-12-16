@@ -392,17 +392,22 @@ enum PlanetaryGraphicsBuilder {
         let right = simd_normalize(simd_cross(refUp, normal))
         let up = simd_cross(normal, right)
 
-        var descriptor = MeshDescriptor(name: name)
-        descriptor.positions = MeshBuffers.Positions([
-            centerOffset - right * halfExtent + up * halfExtent,
-            centerOffset + right * halfExtent + up * halfExtent,
-            centerOffset + right * halfExtent - up * halfExtent,
-            centerOffset - right * halfExtent - up * halfExtent,
-        ])
-        descriptor.textureCoordinates = MeshBuffers.TextureCoordinates([
+        let rVec = right * halfExtent
+        let uVec = up * halfExtent
+        let p0 = centerOffset - rVec + uVec
+        let p1 = centerOffset + rVec + uVec
+        let p2 = centerOffset + rVec - uVec
+        let p3 = centerOffset - rVec - uVec
+        let positions: [SIMD3<Float>] = [p0, p1, p2, p3]
+        let uvs: [SIMD2<Float>] = [
             SIMD2<Float>(0, 0), SIMD2<Float>(1, 0), SIMD2<Float>(1, 1), SIMD2<Float>(0, 1)
-        ])
-        descriptor.primitives = .triangles([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2])
+        ]
+        let indices: [UInt32] = [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]
+
+        var descriptor = MeshDescriptor(name: name)
+        descriptor.positions = MeshBuffers.Positions(positions)
+        descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
+        descriptor.primitives = .triangles(indices)
         return try? MeshResource.generate(from: [descriptor])
     }
 

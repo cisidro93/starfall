@@ -14,6 +14,11 @@ final class CockpitAudioManager: ObservableObject {
         private var nextIndex: Int = 0
         private var lastPlayTime: TimeInterval = 0.0
 
+        init(rates: [Float], minInterval: TimeInterval) {
+            self.rates = rates
+            self.minInterval = minInterval
+        }
+
         mutating func play() {
             guard !players.isEmpty else { return }
             if minInterval > 0.0 {
