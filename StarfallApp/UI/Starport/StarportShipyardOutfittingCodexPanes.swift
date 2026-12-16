@@ -43,6 +43,7 @@ struct ShipyardCatalogPane: View {
                                 onFocusPane()
                                 focusedRowIndex = index
                                 if commander.buyOrActivateShip(hull) {
+                                    CockpitAudioManager.shared.playUIConfirm()
                                     onShipChanged(hull)
                                 }
                             }
@@ -230,6 +231,7 @@ struct OutfittingWorkshopPane: View {
                             onUpgrade: {
                                 onFocusPane()
                                 focusedRowIndex = index
+                                CockpitAudioManager.shared.playUIConfirm()
                                 commander.upgradeModule(kind: slot.moduleKind, costCR: slot.costCR)
                             }
                         )

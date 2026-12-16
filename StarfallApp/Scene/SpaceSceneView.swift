@@ -200,7 +200,7 @@ final class SceneController: ObservableObject {
         combat.playerHull = 100.0
         commander.dockedStationName = navManager.primaryStationName
         commander.isDocked = true
-        CockpitAudioManager.shared.playTractorScoop()
+        CockpitAudioManager.shared.playDockingClamp()
         commander.postBanner("DOCKING COMPLETE • WELCOME TO \(navManager.primaryStationName.uppercased())")
     }
 
@@ -295,6 +295,13 @@ final class SceneController: ObservableObject {
         }
 
         if commander.isDocked {
+            CockpitAudioManager.shared.updateFlightAudio(
+                speedFraction: 0.0,
+                throttle: 0.0,
+                isBoosting: false,
+                isDocked: true,
+                isHyperspace: false
+            )
             return buildHUDTelemetry(input: input, navManager: navManager, commander: commander)
         }
 
@@ -406,6 +413,15 @@ final class SceneController: ObservableObject {
         solEnv?.rotatingWheelEntity.orientation = simd_quatf(angle: stationRotationAngle, axis: SIMD3<Float>(0, 0, 1))
 
         syncSceneTransforms(dt: fdt)
+
+        let speedFraction = min(1.0, max(0.0, flight.speed / max(1.0, flight.spec.maxSpeed)))
+        CockpitAudioManager.shared.updateFlightAudio(
+            speedFraction: speedFraction,
+            throttle: max(0.0, min(1.0, abs(input.throttle))),
+            isBoosting: flight.isBoosting,
+            isDocked: false,
+            isHyperspace: hyperspaceTimer > 0.0
+        )
 
         return buildHUDTelemetry(input: input, navManager: navManager, commander: commander)
     }

@@ -84,7 +84,12 @@ struct StarportServicesView: View {
         .onChange(of: selectedTab) { _, _ in
             focusedRowIndex = 0
             focusedSubAction = 0
+            CockpitAudioManager.shared.playUINavTick()
         }
+        .onChange(of: focusRegion) { _, _ in CockpitAudioManager.shared.playUINavTick() }
+        .onChange(of: focusedRowIndex) { _, _ in CockpitAudioManager.shared.playUINavTick() }
+        .onChange(of: focusedSubAction) { _, _ in CockpitAudioManager.shared.playUINavTick() }
+        .onChange(of: focusedHangarAction) { _, _ in CockpitAudioManager.shared.playUINavTick() }
         .modifier(
             StarportKeyNavigationModifier(
                 onPrevTab: { switchTab(by: -1) },
@@ -195,10 +200,12 @@ struct StarportServicesView: View {
             focusRegion = .pane
         case .hangar:
             if focusedHangarAction == 0 {
+                CockpitAudioManager.shared.playUIConfirm()
                 onRepairAndRefuel()
             } else if focusedHangarAction == 1 {
-                _ = commander.redeemBounties()
+                if commander.redeemBounties() > 0 { CockpitAudioManager.shared.playUIConfirm() }
             } else {
+                CockpitAudioManager.shared.playUIConfirm()
                 onLaunchShip()
             }
         case .pane:
@@ -211,6 +218,7 @@ struct StarportServicesView: View {
         case .commodities:
             guard marketItems.indices.contains(focusedRowIndex) else { return }
             let listing = marketItems[focusedRowIndex]
+            CockpitAudioManager.shared.playUIConfirm()
             if focusedSubAction == 0 {
                 commander.buyCommodity(listing)
             } else {
@@ -219,16 +227,21 @@ struct StarportServicesView: View {
         case .missions:
             guard commander.data.activeMissions.indices.contains(focusedRowIndex) else { return }
             let mission = commander.data.activeMissions[focusedRowIndex]
-            if mission.isCompleted { commander.claimCompletedMission(mission.id) }
+            if mission.isCompleted {
+                CockpitAudioManager.shared.playUIConfirm()
+                commander.claimCompletedMission(mission.id)
+            }
         case .shipyard:
             guard CommanderProfile.shipyardCatalog.indices.contains(focusedRowIndex) else { return }
             let hull = CommanderProfile.shipyardCatalog[focusedRowIndex]
             if commander.activeHull.id != hull.id && commander.buyOrActivateShip(hull) {
+                CockpitAudioManager.shared.playUIConfirm()
                 onShipChanged(hull)
             }
         case .outfitting:
             let specs: [(String, Int)] = [("FSD", 18_000), ("SHIELD", 15_000), ("THRUSTER", 16_000), ("WEAPON", 20_000)]
             guard specs.indices.contains(focusedRowIndex) else { return }
+            CockpitAudioManager.shared.playUIConfirm()
             commander.upgradeModule(kind: specs[focusedRowIndex].0, costCR: specs[focusedRowIndex].1)
         case .codex:
             break
@@ -236,6 +249,7 @@ struct StarportServicesView: View {
     }
 
     private func handleCancelAction() {
+        CockpitAudioManager.shared.playUICancel()
         if focusRegion == .tabs {
             onLaunchShip()
         } else {
