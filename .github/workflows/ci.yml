@@ -15,6 +15,42 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Starfall diff-check guardrail
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          python3 Scripts/starfall_diff_check.py --self-test
+          BASE_REF=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$PR_BASE_REF" ] && git rev-parse --verify "origin/$PR_BASE_REF" >/dev/null 2>&1; then
+              BASE_REF="origin/$PR_BASE_REF"
+            elif [ -n "$PR_BASE_SHA" ] && git rev-parse --verify "$PR_BASE_SHA" >/dev/null 2>&1; then
+              BASE_REF="$PR_BASE_SHA"
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+              BASE_REF="$PUSH_BEFORE"
+            elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              BASE_REF="HEAD~1"
+            fi
+          else
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              BASE_REF="HEAD~1"
+            fi
+          fi
+          if [ -n "$BASE_REF" ]; then
+            echo "Running diff-check against base: $BASE_REF"
+            python3 Scripts/starfall_diff_check.py --base "$BASE_REF"
+          else
+            echo "No prior base ref available; running default diff-check"
+            python3 Scripts/starfall_diff_check.py
+          fi
 
       - name: Select Xcode 16.4
         uses: maxim-lobanov/setup-xcode@v1
