@@ -40,3 +40,16 @@
   - **Living Universe, Dynamic Spectral 3D Stars, Planetary Rings & Procedural Signal Sources (`SolSceneBuilder.swift`, `NavigationWaypointManager.swift`):**
     - Hyperspace jumps dynamically re-color the 3D Star, Corona, Sunlight, Primary Planet, and **3D Planetary Rings** by spectral class and seed.
     - Added friendly **System Authority Enforcers**, **Trade Freighter Convoys**, **Mining Barges**, **Procedural Unidentified Signal Sources (`USS`)**, **Pirate Dread-Leader Bosses (`+25,000 CR`)**, **Enemy Return Fire**, **Live Radio Comms Chatter**, and **Procedural Cockpit Audio (`CockpitAudioManager.swift`)**.
+
+### Phase 1 — Foundation (Documentation, Canonical Theme Module & CI Diff-Check Guardrail)
+- **What was done:**
+  - **Foundation Documentation (Commit `bed4610`):** Created `DESIGN.md`, `ARCHITECTURE.md`, and `DECISIONS.md` defining the Naval Titanium & Ice-White palette, 3-radii geometry (`0 / 2 / 4 pt`), `0.75–1.5 pt` hairlines, 45° chamfered frames, `6 pt` tactical corner ticks, zero-blur / zero-shadow rules, 400–500 line ceiling, standalone zero-behavior-change refactor rule, Swift 6 strict concurrency & flat `body` discipline, Decisions `D-001`–`D-007`, Preferred Original Starfall Glossary (with non-breaking save/API guarantees), and the Interview-First Gameplay Design Rule.
+  - **Canonical Theme Module (Commit `b638e56`):** Created `StarfallApp/UI/StarfallTheme.swift` (`375` lines, pure SwiftUI, Swift 6 `Sendable` clean) providing `StarfallTone`, `StarfallTheme` (`Colors`, `Radius`, `Spacing`, `Border`, `Typography` with `.monospacedDigit()` and `>= 14 pt` baseline), `ChamferedInstrumentShape`, `TacticalCornerTicksShape`, and the 5 MFD primitives (`StarfallPanelFrame`, `StarfallTacticalRow`, `StarfallTerminalButton`, `StarfallTelemetryReadout`, `StarfallStatusPip`) with explicit `isFocused` controller support.
+  - **CI Diff-Check Guardrail & Workflow Integration (Commit `38743b6`):** Created `Scripts/starfall_diff_check.py` (Python 3 stdlib, `--self-test`, `--base`, `--staged`, diff-only UI enforcement + non-blocking Swift advisories) and updated `.github/workflows/ci.yml` (`fetch-depth: 0` checkout + fast-fail guardrail step before Xcode/Swift build steps).
+- **How to verify:**
+  - Local: `python Scripts/starfall_diff_check.py --self-test` (`18/18` self-tests passed) and `python Scripts/starfall_diff_check.py` (`0 errors, 0 warnings`).
+  - GitHub Actions CI Run `49696807561` (`success`): `starfall_diff_check.py`, `swift test -v`, `xcodegen generate`, `xcodebuild build`, and `Starfall_Unsigned.ipa` artifact packaging all passed green.
+  - Device baseline: Download `Starfall_Unsigned.ipa` from CI, sideload via Signulous onto iPad, and confirm unchanged launch, 60 FPS flight HUD, Starport Services, Holo-Map, and controller behavior.
+- **Scope confirmation & next:**
+  - `project.yml`, `.xcodeproj`, `StarfallGalaxy/`, and all 5 existing UI views (`FlightHUDView.swift`, `StarportServicesView.swift`, `HoloNavigationMapView.swift`, `DebugOverlayView.swift`, `FlightTuningDrawerView.swift`) remain completely untouched.
+  - **Stopped cleanly after Phase 1.** Phase 2 (standalone zero-behavior-change splits and `StarfallTheme` adoption) awaits user confirmation.
