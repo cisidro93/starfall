@@ -7,101 +7,163 @@ final class CockpitAudioManager: ObservableObject {
 
     @Published var isMuted: Bool = false
 
-    private var laserPlayers: [AVAudioPlayer] = []
-    private var cannonPlayers: [AVAudioPlayer] = []
+    private struct PlayerPool {
+        var players: [AVAudioPlayer] = []
+        let rates: [Float]
+        let minInterval: TimeInterval
+        private var nextIndex: Int = 0
+        private var lastPlayTime: TimeInterval = 0.0
+
+        mutating func play() {
+            guard !players.isEmpty else { return }
+            if minInterval > 0.0 {
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - lastPlayTime >= minInterval else { return }
+                lastPlayTime = now
+            }
+            let idx = nextIndex % players.count
+            nextIndex += 1
+            let player = players[idx]
+            if !rates.isEmpty { player.rate = rates[idx % rates.count] }
+            player.currentTime = 0
+            player.play()
+        }
+    }
+
+    // MARK: - Pooled & Dedicated One-Shot Players
+    private var laserPool = PlayerPool(rates: [0.985, 1.015, 0.995, 1.025, 0.975, 1.005], minInterval: 0.11)
+    private var cannonPool = PlayerPool(rates: [0.97, 1.02, 0.99, 1.035, 0.96, 1.01], minInterval: 0.0)
+    private var shieldHitPool = PlayerPool(rates: [0.96, 1.05], minInterval: 0.18)
+    private var explosionPool = PlayerPool(rates: [0.94, 1.06], minInterval: 0.0)
+    private var uiTickPool = PlayerPool(rates: [0.985, 1.01, 1.03], minInterval: 0.035)
+
     private var lockPlayer: AVAudioPlayer?
     private var scoopPlayer: AVAudioPlayer?
     private var boostPlayer: AVAudioPlayer?
     private var fsdChargePlayer: AVAudioPlayer?
     private var hyperspaceBoomPlayer: AVAudioPlayer?
-    private var shieldHitPlayer: AVAudioPlayer?
-    private var explosionPlayer: AVAudioPlayer?
-    private var ambientDronePlayer: AVAudioPlayer?
+    private var hullWarningPlayer: AVAudioPlayer?
+    private var uiConfirmPlayer: AVAudioPlayer?
+    private var uiCancelPlayer: AVAudioPlayer?
+    private var dockingClampPlayer: AVAudioPlayer?
+    private var lastHullWarningPlayTime: TimeInterval = 0.0
 
-    private var laserPoolIndex: Int = 0
-    private var cannonPoolIndex: Int = 0
-    private var lastLaserPlayTime: TimeInterval = 0.0
-    private var lastShieldHitPlayTime: TimeInterval = 0.0
+    // MARK: - Continuous Stereo Ambience Loops
+    private var cabinReactorPlayer: AVAudioPlayer?
+    private var thrusterBurnPlayer: AVAudioPlayer?
+    private var stationHangarPlayer: AVAudioPlayer?
+
+    // MARK: - Dynamic Flight Audio & Session State
+    private var lastFlightUpdateTime: TimeInterval = 0.0
+    private var smoothedThrusterRate: Float = 0.65
+    private var smoothedThrusterVolume: Float = 0.08
+    private var smoothedDockBlend: Float = 0.0
+    private var appliedThrusterRate: Float = -1.0
+    private var appliedThrusterVolume: Float = -1.0
+    private var appliedCabinVolume: Float = -1.0
+    private var appliedHangarVolume: Float = -1.0
+    private var lastIsDocked: Bool = false
+    private var lastIsBoosting: Bool = false
+    private var lastIsHyperspace: Bool = false
+    private var isSessionInterrupted: Bool = false
+    private var sessionObserverTokens: [NSObjectProtocol] = []
 
     private init() {
         configureAudioSession()
         buildSynthesizedSoundBank()
-        ambientDronePlayer?.play()
+        registerAudioSessionObservers()
+        applyAmbienceLevels(isHyperspace: false, force: true)
+        startAmbienceLoopsIfEligible()
     }
+
+    // MARK: - Public Mute & Dynamic Flight API
 
     func toggleMute() {
         isMuted.toggle()
         if isMuted {
-            ambientDronePlayer?.pause()
+            pauseAmbienceLoops()
+            stopActiveLongEffects()
         } else {
-            ambientDronePlayer?.play()
+            applyAmbienceLevels(isHyperspace: lastIsHyperspace, force: true)
+            startAmbienceLoopsIfEligible()
         }
     }
 
-    func playLaserPulse() {
-        guard !isMuted, !laserPlayers.isEmpty else { return }
+    func updateFlightAudio(
+        speedFraction: Float,
+        throttle: Float,
+        isBoosting: Bool,
+        isDocked: Bool,
+        isHyperspace: Bool
+    ) {
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastLaserPlayTime >= 0.13 else { return }
-        lastLaserPlayTime = now
+        let stateChanged = (isDocked != lastIsDocked) || (isBoosting != lastIsBoosting) || (isHyperspace != lastIsHyperspace)
+        let dt = lastFlightUpdateTime > 0.0 ? (now - lastFlightUpdateTime) : 0.05
+        if !stateChanged && dt < 0.05 { return }
 
-        let player = laserPlayers[laserPoolIndex % laserPlayers.count]
-        laserPoolIndex += 1
-        player.currentTime = 0
-        player.play()
+        lastFlightUpdateTime = now
+        lastIsDocked = isDocked
+        lastIsBoosting = isBoosting
+        lastIsHyperspace = isHyperspace
+
+        let clampedSpeed = max(0.0, min(1.0, speedFraction))
+        let clampedThrottle = max(0.0, min(1.0, throttle))
+        let driveEnergy = max(clampedSpeed * 0.65 + clampedThrottle * 0.35, clampedThrottle * 0.85)
+
+        let targetRate: Float
+        let targetThrusterVol: Float
+        if isDocked {
+            targetRate = 0.65
+            targetThrusterVol = 0.0
+        } else if isHyperspace {
+            targetRate = 1.78
+            targetThrusterVol = 0.56
+        } else if isBoosting {
+            targetRate = 1.85
+            targetThrusterVol = 0.78
+        } else {
+            targetRate = 0.65 + (1.55 - 0.65) * driveEnergy
+            targetThrusterVol = 0.07 + 0.45 * driveEnergy
+        }
+
+        let stepDt = min(0.25, max(0.016, Float(dt)))
+        let driveAlpha = min(1.0, stepDt * 7.5)
+        let dockAlpha = min(1.0, stepDt * 3.2)
+
+        smoothedThrusterRate += (targetRate - smoothedThrusterRate) * driveAlpha
+        smoothedThrusterVolume += (targetThrusterVol - smoothedThrusterVolume) * driveAlpha
+        smoothedDockBlend += ((isDocked ? 1.0 : 0.0) - smoothedDockBlend) * dockAlpha
+
+        guard !isMuted, !isSessionInterrupted else { return }
+        startAmbienceLoopsIfEligible()
+        applyAmbienceLevels(isHyperspace: isHyperspace, force: false)
     }
 
-    func playCannonBurst() {
-        guard !isMuted, !cannonPlayers.isEmpty else { return }
-        let player = cannonPlayers[cannonPoolIndex % cannonPlayers.count]
-        cannonPoolIndex += 1
-        player.currentTime = 0
-        player.play()
-    }
+    // MARK: - Weapons, Combat & Avionics Playback
 
-    func playTargetLock() {
-        guard !isMuted else { return }
-        lockPlayer?.currentTime = 0
-        lockPlayer?.play()
-    }
+    func playLaserPulse() { guard !isMuted, !isSessionInterrupted else { return }; laserPool.play() }
+    func playCannonBurst() { guard !isMuted, !isSessionInterrupted else { return }; cannonPool.play() }
+    func playTargetLock() { playOneShot(lockPlayer) }
+    func playTractorScoop() { playOneShot(scoopPlayer) }
+    func playBoostSurge() { playOneShot(boostPlayer) }
+    func playFSDCharge() { playOneShot(fsdChargePlayer) }
+    func playHyperspaceBoom() { playOneShot(hyperspaceBoomPlayer) }
+    func playShieldHit() { guard !isMuted, !isSessionInterrupted else { return }; shieldHitPool.play() }
+    func playExplosion() { guard !isMuted, !isSessionInterrupted else { return }; explosionPool.play() }
+    func playUINavTick() { guard !isMuted, !isSessionInterrupted else { return }; uiTickPool.play() }
+    func playUIConfirm() { playOneShot(uiConfirmPlayer) }
+    func playUICancel() { playOneShot(uiCancelPlayer) }
+    func playDockingClamp() { playOneShot(dockingClampPlayer) }
 
-    func playTractorScoop() {
-        guard !isMuted else { return }
-        scoopPlayer?.currentTime = 0
-        scoopPlayer?.play()
-    }
-
-    func playBoostSurge() {
-        guard !isMuted else { return }
-        boostPlayer?.currentTime = 0
-        boostPlayer?.play()
-    }
-
-    func playFSDCharge() {
-        guard !isMuted else { return }
-        fsdChargePlayer?.currentTime = 0
-        fsdChargePlayer?.play()
-    }
-
-    func playHyperspaceBoom() {
-        guard !isMuted else { return }
-        hyperspaceBoomPlayer?.currentTime = 0
-        hyperspaceBoomPlayer?.play()
-    }
-
-    func playShieldHit() {
-        guard !isMuted else { return }
+    func playHullWarning() {
+        guard !isMuted, !isSessionInterrupted else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastShieldHitPlayTime >= 0.22 else { return }
-        lastShieldHitPlayTime = now
-        shieldHitPlayer?.currentTime = 0
-        shieldHitPlayer?.play()
+        guard now - lastHullWarningPlayTime >= 0.45 else { return }
+        lastHullWarningPlayTime = now
+        playOneShot(hullWarningPlayer)
     }
 
-    func playExplosion() {
-        guard !isMuted else { return }
-        explosionPlayer?.currentTime = 0
-        explosionPlayer?.play()
-    }
+    // MARK: - Audio Session & Interruption Lifecycle
 
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
@@ -109,180 +171,180 @@ final class CockpitAudioManager: ObservableObject {
         try? session.setActive(true)
     }
 
-    private func buildSynthesizedSoundBank() {
-        // 1. Pulse Laser: crisp downward frequency sweep (880 Hz -> 220 Hz)
-        let laserData = Self.makeWAVData(duration: 0.11, volume: 0.26) { t, dur in
-            let progress = t / dur
-            let freq = 880.0 - 660.0 * progress
-            let env = (1.0 - progress) * (1.0 - progress)
-            return sin(2.0 * .pi * freq * t) * env
-        }
-        for _ in 0..<3 {
-            if let p = try? AVAudioPlayer(data: laserData) {
-                p.prepareToPlay()
-                laserPlayers.append(p)
+    private func registerAudioSessionObservers() {
+        let center = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+
+        let interruptionToken = center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] notification in
+            let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            guard let manager = self else { return }
+            Task { @MainActor in
+                manager.handleAudioInterruption(typeRaw: typeRaw, optionsRaw: optionsRaw)
             }
         }
 
-        // 2. Multi-Cannon: punchy kinetic thud (190 Hz -> 65 Hz + harmonic)
-        let cannonData = Self.makeWAVData(duration: 0.08, volume: 0.30) { t, dur in
-            let progress = t / dur
-            let freq = 190.0 - 125.0 * progress
-            let env = (1.0 - progress)
-            let wave = sin(2.0 * .pi * freq * t) + 0.45 * sin(2.0 * .pi * (freq * 2.7) * t)
-            return (wave / 1.45) * env
-        }
-        for _ in 0..<3 {
-            if let p = try? AVAudioPlayer(data: cannonData) {
-                p.prepareToPlay()
-                cannonPlayers.append(p)
+        let routeToken = center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] notification in
+            let reasonRaw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            guard let manager = self else { return }
+            Task { @MainActor in
+                manager.handleRouteChange(reasonRaw: reasonRaw)
             }
         }
 
-        // 3. Target Lock: classic two-tone cockpit radar chirp (1040 Hz -> 1480 Hz)
-        let lockData = Self.makeWAVData(duration: 0.14, volume: 0.24) { t, dur in
-            let freq = t < (dur * 0.5) ? 1_040.0 : 1_480.0
-            let env = 1.0 - (t / dur) * 0.5
-            return sin(2.0 * .pi * freq * t) * env
-        }
-        lockPlayer = try? AVAudioPlayer(data: lockData)
-        lockPlayer?.prepareToPlay()
-
-        // 4. Tractor Scoop Chime: ascending crystalline triad (587 Hz -> 880 Hz -> 1174 Hz)
-        let scoopData = Self.makeWAVData(duration: 0.28, volume: 0.28) { t, dur in
-            let third = dur / 3.0
-            let freq: Double
-            if t < third {
-                freq = 587.33
-            } else if t < third * 2.0 {
-                freq = 880.0
-            } else {
-                freq = 1_174.66
+        let resetToken = center.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] _ in
+            guard let manager = self else { return }
+            Task { @MainActor in
+                manager.handleMediaServicesReset()
             }
-            let env = 1.0 - (t / dur) * 0.65
-            return sin(2.0 * .pi * freq * t) * env
         }
-        scoopPlayer = try? AVAudioPlayer(data: scoopData)
-        scoopPlayer?.prepareToPlay()
 
-        // 5. Boost Surge: deep turbine ramp (95 Hz -> 260 Hz)
-        let boostData = Self.makeWAVData(duration: 0.45, volume: 0.32) { t, dur in
-            let p = t / dur
-            let freq = 95.0 + 165.0 * sin(p * .pi * 0.8)
-            let env = sin(p * .pi)
-            let wave = sin(2.0 * .pi * freq * t) + 0.5 * sin(2.0 * .pi * (freq * 1.5) * t)
-            return (wave / 1.5) * env
-        }
-        boostPlayer = try? AVAudioPlayer(data: boostData)
-        boostPlayer?.prepareToPlay()
-
-        // 6. FSD Charge: rising harmonic Witch-Space spool chord
-        let fsdData = Self.makeWAVData(duration: 0.70, volume: 0.28) { t, dur in
-            let p = t / dur
-            let baseFreq = 140.0 + 320.0 * (p * p)
-            let env = sin(p * .pi)
-            let w1 = sin(2.0 * .pi * baseFreq * t)
-            let w2 = sin(2.0 * .pi * (baseFreq * 1.498) * t)
-            return ((w1 + w2) * 0.5) * env
-        }
-        fsdChargePlayer = try? AVAudioPlayer(data: fsdData)
-        fsdChargePlayer?.prepareToPlay()
-
-        // 7. Hyperspace Arrival Boom: deep sub-bass drop (160 Hz -> 48 Hz)
-        let boomData = Self.makeWAVData(duration: 0.55, volume: 0.36) { t, dur in
-            let p = t / dur
-            let freq = 160.0 - 112.0 * sqrt(p)
-            let env = 1.0 - p
-            return sin(2.0 * .pi * freq * t) * env
-        }
-        hyperspaceBoomPlayer = try? AVAudioPlayer(data: boomData)
-        hyperspaceBoomPlayer?.prepareToPlay()
-
-        // 8. Shield Hit Crackle: electric FM modulation
-        let hitData = Self.makeWAVData(duration: 0.16, volume: 0.28) { t, dur in
-            let p = t / dur
-            let mod = sin(2.0 * .pi * 65.0 * t) * 180.0
-            let env = 1.0 - p
-            return sin(2.0 * .pi * (420.0 + mod) * t) * env
-        }
-        shieldHitPlayer = try? AVAudioPlayer(data: hitData)
-        shieldHitPlayer?.prepareToPlay()
-
-        // 9. Target Explosion Rumble
-        let expData = Self.makeWAVData(duration: 0.50, volume: 0.38) { t, dur in
-            let p = t / dur
-            let env = (1.0 - p) * (1.0 - p)
-            let rumble = sin(2.0 * .pi * (75.0 - 35.0 * p) * t)
-            let grit = sin(2.0 * .pi * (210.0 - 130.0 * p) * t) * 0.45
-            return ((rumble + grit) / 1.45) * env
-        }
-        explosionPlayer = try? AVAudioPlayer(data: expData)
-        explosionPlayer?.prepareToPlay()
-
-        // 10. Seamless Deep-Space Cockpit & Fusion Thruster Ambient Pad Loop (4.0s exact integer cycles)
-        let ambientData = Self.makeWAVData(duration: 4.0, volume: 0.085) { t, _ in
-            let sub = sin(2.0 * .pi * 55.0 * t) * 0.50
-            let fifth = sin(2.0 * .pi * 82.5 * t) * 0.30
-            let octave = sin(2.0 * .pi * 110.0 * t) * 0.20
-            let slowPulse = 0.78 + 0.22 * sin(2.0 * .pi * 0.25 * t)
-            return (sub + fifth + octave) * slowPulse
-        }
-        ambientDronePlayer = try? AVAudioPlayer(data: ambientData)
-        ambientDronePlayer?.numberOfLoops = -1
-        ambientDronePlayer?.prepareToPlay()
+        sessionObserverTokens = [interruptionToken, routeToken, resetToken]
     }
 
-    private static func makeWAVData(
-        sampleRate: Int = 22_050,
-        duration: Double,
-        volume: Double,
-        generator: (Double, Double) -> Double
-    ) -> Data {
-        let numSamples = max(1, Int(Double(sampleRate) * duration))
-        let dataByteCount = numSamples * 2
-        let totalFileBytes = 36 + dataByteCount
-
-        var data = Data(capacity: 44 + dataByteCount)
-
-        func appendASCII(_ str: String) {
-            data.append(contentsOf: str.utf8)
+    private func handleAudioInterruption(typeRaw: UInt?, optionsRaw: UInt?) {
+        guard let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+        switch type {
+        case .began:
+            isSessionInterrupted = true
+            pauseAmbienceLoops()
+        case .ended:
+            isSessionInterrupted = false
+            configureAudioSession()
+            let shouldResume = optionsRaw.map {
+                AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume)
+            } ?? true
+            if shouldResume && !isMuted {
+                applyAmbienceLevels(isHyperspace: lastIsHyperspace, force: true)
+                startAmbienceLoopsIfEligible()
+            }
+        @unknown default:
+            break
         }
-        func appendUInt32(_ val: UInt32) {
-            var le = val.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        func appendUInt16(_ val: UInt16) {
-            var le = val.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        func appendInt16(_ val: Int16) {
-            var le = val.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
+    }
 
-        appendASCII("RIFF")
-        appendUInt32(UInt32(totalFileBytes))
-        appendASCII("WAVE")
-        appendASCII("fmt ")
-        appendUInt32(16)
-        appendUInt16(1) // PCM
-        appendUInt16(1) // Mono
-        appendUInt32(UInt32(sampleRate))
-        appendUInt32(UInt32(sampleRate * 2))
-        appendUInt16(2)
-        appendUInt16(16)
-        appendASCII("data")
-        appendUInt32(UInt32(dataByteCount))
-
-        let invRate = 1.0 / Double(sampleRate)
-        for i in 0..<numSamples {
-            let t = Double(i) * invRate
-            let raw = generator(t, duration) * volume
-            let clamped = min(1.0, max(-1.0, raw))
-            let sample = Int16(clamped * 32_760.0)
-            appendInt16(sample)
+    private func handleRouteChange(reasonRaw: UInt?) {
+        guard !isMuted, !isSessionInterrupted else { return }
+        guard let reasonRaw, let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) else { return }
+        switch reason {
+        case .newDeviceAvailable, .oldDeviceUnavailable, .categoryChange, .override:
+            configureAudioSession()
+            applyAmbienceLevels(isHyperspace: lastIsHyperspace, force: true)
+            startAmbienceLoopsIfEligible()
+        default:
+            break
         }
+    }
 
-        return data
+    private func handleMediaServicesReset() {
+        isSessionInterrupted = false
+        configureAudioSession()
+        pauseAmbienceLoops()
+        buildSynthesizedSoundBank()
+        applyAmbienceLevels(isHyperspace: lastIsHyperspace, force: true)
+        startAmbienceLoopsIfEligible()
+    }
+
+    // MARK: - Sound Bank Assembly
+
+    private func buildSynthesizedSoundBank() {
+        laserPool.players = makePoolPlayers(variants: StarfallSoundSynth.makePulseLaserVariants(), copies: 2)
+        cannonPool.players = makePoolPlayers(variants: StarfallSoundSynth.makeCannonBurstVariants(), copies: 2)
+        shieldHitPool.players = makePoolPlayers(variants: [StarfallSoundSynth.makeShieldHit()], copies: 2)
+        explosionPool.players = makePoolPlayers(variants: [StarfallSoundSynth.makeExplosion()], copies: 2)
+        uiTickPool.players = makePoolPlayers(variants: [StarfallSoundSynth.makeUINavTick()], copies: 3)
+
+        lockPlayer = makePlayer(data: StarfallSoundSynth.makeTargetLock())
+        scoopPlayer = makePlayer(data: StarfallSoundSynth.makeTractorScoop())
+        boostPlayer = makePlayer(data: StarfallSoundSynth.makeBoostSurge())
+        fsdChargePlayer = makePlayer(data: StarfallSoundSynth.makeTransitDriveCharge())
+        hyperspaceBoomPlayer = makePlayer(data: StarfallSoundSynth.makeTransitArrivalBoom())
+        hullWarningPlayer = makePlayer(data: StarfallSoundSynth.makeHullWarning())
+        uiConfirmPlayer = makePlayer(data: StarfallSoundSynth.makeUIConfirm())
+        uiCancelPlayer = makePlayer(data: StarfallSoundSynth.makeUICancel())
+        dockingClampPlayer = makePlayer(data: StarfallSoundSynth.makeDockingClamp())
+
+        cabinReactorPlayer = makePlayer(data: StarfallSoundSynth.makeCabinReactorLoop(), loops: -1, volume: 0.36)
+        thrusterBurnPlayer = makePlayer(data: StarfallSoundSynth.makeThrusterBurnLoop(), enableRate: true, loops: -1, volume: 0.08)
+        thrusterBurnPlayer?.rate = 0.65
+        stationHangarPlayer = makePlayer(data: StarfallSoundSynth.makeStationHangarLoop(), loops: -1, volume: 0.0)
+    }
+
+    private func makePoolPlayers(variants: [Data], copies: Int) -> [AVAudioPlayer] {
+        var result: [AVAudioPlayer] = []
+        result.reserveCapacity(variants.count * copies)
+        for _ in 0..<copies {
+            for data in variants {
+                if let player = makePlayer(data: data, enableRate: true) { result.append(player) }
+            }
+        }
+        return result
+    }
+
+    private func makePlayer(data: Data, enableRate: Bool = false, loops: Int = 0, volume: Float = 1.0) -> AVAudioPlayer? {
+        guard let player = try? AVAudioPlayer(data: data) else { return nil }
+        player.enableRate = enableRate
+        player.numberOfLoops = loops
+        player.volume = max(0.0, min(1.0, volume))
+        player.prepareToPlay()
+        return player
+    }
+
+    // MARK: - Playback Helpers
+
+    private func playOneShot(_ player: AVAudioPlayer?) {
+        guard !isMuted, !isSessionInterrupted, let player else { return }
+        player.currentTime = 0
+        player.play()
+    }
+
+    private func startAmbienceLoopsIfEligible() {
+        guard !isMuted, !isSessionInterrupted else { return }
+        for player in [cabinReactorPlayer, thrusterBurnPlayer, stationHangarPlayer] {
+            if let player, !player.isPlaying { player.play() }
+        }
+    }
+
+    private func pauseAmbienceLoops() {
+        cabinReactorPlayer?.pause()
+        thrusterBurnPlayer?.pause()
+        stationHangarPlayer?.pause()
+    }
+
+    private func stopActiveLongEffects() {
+        fsdChargePlayer?.stop()
+        boostPlayer?.stop()
+        dockingClampPlayer?.stop()
+        hullWarningPlayer?.stop()
+    }
+
+    private func applyAmbienceLevels(isHyperspace: Bool, force: Bool) {
+        let rate = max(0.5, min(2.0, smoothedThrusterRate))
+        let thrusterVol = max(0.0, min(1.0, smoothedThrusterVolume))
+        let cabinVol = max(0.0, min(1.0, (1.0 - smoothedDockBlend) * (isHyperspace ? 0.52 : 0.36)))
+        let hangarVol = max(0.0, min(1.0, smoothedDockBlend * 0.44))
+
+        applyIfChanged(&appliedThrusterRate, target: rate, force: force) { thrusterBurnPlayer?.rate = $0 }
+        applyIfChanged(&appliedThrusterVolume, target: thrusterVol, force: force) { thrusterBurnPlayer?.volume = $0 }
+        applyIfChanged(&appliedCabinVolume, target: cabinVol, force: force) { cabinReactorPlayer?.volume = $0 }
+        applyIfChanged(&appliedHangarVolume, target: hangarVol, force: force) { stationHangarPlayer?.volume = $0 }
+    }
+
+    private func applyIfChanged(_ cached: inout Float, target: Float, force: Bool, setter: (Float) -> Void) {
+        guard force || abs(target - cached) >= 0.004 else { return }
+        setter(target)
+        cached = target
     }
 }
