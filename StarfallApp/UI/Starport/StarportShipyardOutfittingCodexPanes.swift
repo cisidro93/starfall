@@ -2,22 +2,46 @@ import SwiftUI
 
 struct ShipyardCatalogPane: View {
     @ObservedObject var commander: CommanderProfile
+    let isPaneFocused: Bool
+    @Binding var focusedRowIndex: Int
+    let onFocusPane: () -> Void
     let onShipChanged: (ShipHullCatalogItem) -> Void
 
+    private var ownedCount: Int {
+        CommanderProfile.shipyardCatalog.filter { commander.isHullOwned($0.id) }.count
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("STARPORT SHIPYARD — 5 SPECIALIZED HULLS (OWNED SHIPS STORED IN HANGAR)")
-                .font(.system(size: 14, weight: .bold, design: .monospaced))
-                .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: StarfallTheme.Spacing.sm) {
+            StarportSectionAccentBanner(
+                code: "DOCK // SHIPYARD",
+                detail: "5 SPECIALIZED SPACEFRAMES • OWNED HULLS STORED IN HANGAR",
+                tone: .steel
+            )
+
+            HStack(spacing: StarfallTheme.Spacing.sm) {
+                StarfallTelemetryReadout(label: "ACTIVE", value: commander.activeHull.name.uppercased(), tone: .steel, isCompact: true)
+                StarfallTelemetryReadout(label: "FLEET", value: "\(ownedCount)/\(CommanderProfile.shipyardCatalog.count)", tone: .nominal, isCompact: true)
+                StarfallTelemetryReadout(label: "BALANCE", value: commander.data.credits.formatted(.number), unit: "CR", tone: .caution, isCompact: true)
+            }
 
             ScrollView {
-                VStack(spacing: 10) {
-                    ForEach(CommanderProfile.shipyardCatalog) { hull in
+                VStack(spacing: StarfallTheme.Spacing.sm) {
+                    ForEach(Array(CommanderProfile.shipyardCatalog.enumerated()), id: \.element.id) { index, hull in
                         ShipyardHullCardView(
                             hull: hull,
+                            bayIndex: index + 1,
                             isActive: commander.activeHull.id == hull.id,
                             isOwned: commander.isHullOwned(hull.id),
-                            onSelect: {
+                            canAfford: commander.data.credits >= hull.priceCR,
+                            isFocused: isPaneFocused && focusedRowIndex == index,
+                            onSelectCard: {
+                                onFocusPane()
+                                focusedRowIndex = index
+                            },
+                            onAction: {
+                                onFocusPane()
+                                focusedRowIndex = index
                                 if commander.buyOrActivateShip(hull) {
                                     onShipChanged(hull)
                                 }
@@ -27,287 +51,387 @@ struct ShipyardCatalogPane: View {
                 }
             }
         }
-        .padding(14)
     }
 }
 
 private struct ShipyardHullCardView: View {
     let hull: ShipHullCatalogItem
+    let bayIndex: Int
     let isActive: Bool
     let isOwned: Bool
-    let onSelect: () -> Void
+    let canAfford: Bool
+    let isFocused: Bool
+    let onSelectCard: () -> Void
+    let onAction: () -> Void
 
-    private var specsLine: String {
-        let spd = Int(hull.flightSpec.maxSpeed)
-        let bst = Int(hull.flightSpec.boostSpeed)
-        let shd = Int(hull.baseShieldHP)
-        let trc = Int(hull.tractorRangeMetres)
-        return "SPEED \(spd)/\(bst) m/s • SHIELD \(shd) • CARGO \(hull.cargoCapacity)T • TRACTOR \(trc)m • MINING \(hull.miningYieldBonus)x"
+    private var statusTone: StarfallTone {
+        if isActive { return .steel }
+        if isOwned { return .nominal }
+        return canAfford ? .caution : .neutral
     }
 
-    private var btnTitle: String {
-        if isActive { return "ACTIVE SHIP" }
-        if isOwned { return "BOARD SHIP" }
-        return "BUY (\(hull.priceCR) CR)"
+    private var bayCode: String {
+        if isActive { return "BAY-0\(bayIndex) // ACTIVE" }
+        if isOwned { return "BAY-0\(bayIndex) // STORED" }
+        return "BAY-0\(bayIndex) // STOCK"
     }
 
-    private var btnBgColor: Color {
-        if isActive { return Color.cyan.opacity(0.24) }
-        if isOwned { return Color.green.opacity(0.26) }
-        return Color.orange.opacity(0.26)
+    private var buttonTitle: String {
+        if isActive { return "ACTIVE HULL" }
+        if isOwned { return "BOARD HULL" }
+        return "BUY \(hull.priceCR.formatted(.number)) CR"
     }
 
-    private var btnFgColor: Color {
-        if isActive { return .cyan }
-        if isOwned { return .green }
-        return .orange
+    private var cardFill: Color {
+        (isFocused || isActive) ? StarfallTheme.Colors.panelElevated : StarfallTheme.Colors.panelInset
+    }
+
+    private var cardBorder: Color {
+        isFocused ? StarfallTheme.Colors.focusRing : (isActive ? StarfallTheme.Colors.accentSteel : StarfallTheme.Colors.hairline)
+    }
+
+    private var cardBorderWidth: CGFloat {
+        (isFocused || isActive) ? StarfallTheme.Border.emphasis : StarfallTheme.Border.standard
+    }
+
+    private var speedText: String { "\(Int(hull.flightSpec.maxSpeed))/\(Int(hull.flightSpec.boostSpeed))" }
+    private var shieldText: String { "\(Int(hull.baseShieldHP)) MJ" }
+    private var cargoText: String { "\(hull.cargoCapacity) T" }
+    private var tractorText: String { "\(Int(hull.tractorRangeMetres)) M" }
+    private var auxSpecsLine: String {
+        let jump = String(format: "+%.1f LY", hull.jumpRangeBonusLY)
+        let dps = String(format: "x%.2f", hull.weaponDamageMultiplier)
+        return "MINING \(hull.miningYieldBonus)X // JUMP \(jump) // WEP \(dps)"
     }
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(hull.artworkAssetName)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 132, height: 82)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(btnFgColor.opacity(0.65), lineWidth: 1.3)
-                )
+        HStack(alignment: .center, spacing: StarfallTheme.Spacing.md) {
+            HangarBayArtworkFrame(
+                assetName: hull.artworkAssetName,
+                bayCode: bayCode,
+                tone: statusTone,
+                isFocused: isFocused,
+                height: 102
+            )
+            .frame(width: 164)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: StarfallTheme.Spacing.xs) {
+                HStack(spacing: StarfallTheme.Spacing.sm) {
                     Text(hull.name.uppercased())
-                        .font(.system(size: 16, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(.white)
-                    Text(hull.roleTitle.uppercased())
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.cyan)
+                        .font(StarfallTheme.Typography.sectionTitle)
+                        .foregroundStyle(StarfallTheme.Colors.inkPrimary)
+                    Text("// \(hull.roleTitle.uppercased())")
+                        .font(StarfallTheme.Typography.label)
+                        .foregroundStyle(statusTone.inkColor)
+                        .lineLimit(1)
                 }
+
                 Text(hull.summary)
-                    .font(.system(size: 14, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Text(specsLine)
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.orange)
+                    .font(StarfallTheme.Typography.body)
+                    .foregroundStyle(StarfallTheme.Colors.inkSecondary)
+                    .lineLimit(2)
+
+                hullGaugesGrid
+
+                Text(auxSpecsLine)
+                    .font(StarfallTheme.Typography.label)
+                    .foregroundStyle(StarfallTheme.Colors.inkMuted)
             }
 
-            Spacer()
+            Spacer(minLength: StarfallTheme.Spacing.xs)
 
-            Button(action: onSelect) {
-                Text(btnTitle)
-                    .font(.system(size: 14, weight: .heavy, design: .monospaced))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(btnBgColor)
-                    .foregroundStyle(btnFgColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            .disabled(isActive)
+            StarfallTerminalButton(
+                title: buttonTitle,
+                tone: statusTone,
+                isSelected: isActive,
+                isFocused: isFocused && !isActive,
+                isDisabled: isActive,
+                action: onAction
+            )
         }
-        .padding(12)
-        .background(Color.white.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(StarfallTheme.Spacing.sm)
+        .background(RoundedRectangle(cornerRadius: StarfallTheme.Radius.tight).fill(cardFill))
+        .overlay {
+            RoundedRectangle(cornerRadius: StarfallTheme.Radius.tight)
+                .strokeBorder(cardBorder, lineWidth: cardBorderWidth)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelectCard)
     }
+
+    private var hullGaugesGrid: some View {
+        HStack(spacing: StarfallTheme.Spacing.md) {
+            VStack(spacing: 4) {
+                StarportSegmentedGaugeBar(label: "SPD", valueText: speedText, ratio: Double(hull.flightSpec.maxSpeed) / 310.0, segments: 8, tone: .steel)
+                StarportSegmentedGaugeBar(label: "SHD", valueText: shieldText, ratio: Double(hull.baseShieldHP) / 320.0, segments: 8, tone: .nominal)
+            }
+            VStack(spacing: 4) {
+                StarportSegmentedGaugeBar(label: "CRG", valueText: cargoText, ratio: Double(hull.cargoCapacity) / 100.0, segments: 8, tone: .caution)
+                StarportSegmentedGaugeBar(label: "TRC", valueText: tractorText, ratio: hull.tractorRangeMetres / 260.0, segments: 8, tone: .steel)
+            }
+        }
+    }
+}
+
+private struct OutfittingSlotSpec: Identifiable, Sendable {
+    let id: String
+    let moduleKind: String
+    let title: String
+    let detail: String
+    let costCR: Int
 }
 
 struct OutfittingWorkshopPane: View {
     @ObservedObject var commander: CommanderProfile
+    let isPaneFocused: Bool
+    @Binding var focusedRowIndex: Int
+    let onFocusPane: () -> Void
 
-    private var headerText: String {
-        "SHIP OUTFITTING WORKSHOP — \(commander.activeHull.name.uppercased())"
+    private static let slots: [OutfittingSlotSpec] = [
+        OutfittingSlotSpec(id: "slot_drive", moduleKind: "FSD", title: "TACHYON DRIVE // JUMP RANGE", detail: "Extends single-jump transit corridor envelope", costCR: 18_000),
+        OutfittingSlotSpec(id: "slot_shield", moduleKind: "SHIELD", title: "RAPID-CYCLE SHIELD GENERATOR", detail: "Boosts barrier capacity & post-hit recharge rate", costCR: 15_000),
+        OutfittingSlotSpec(id: "slot_thrust", moduleKind: "THRUSTER", title: "PRECISION VECTOR THRUSTERS", detail: "Increases cruise velocity, boost impulse & turn authority", costCR: 16_000),
+        OutfittingSlotSpec(id: "slot_weapon", moduleKind: "WEAPON", title: "HIGH-OUTPUT GIMBAL WEAPON ARRAY", detail: "Increases pulse laser & kinetic cannon output", costCR: 20_000)
+    ]
+
+    private func grade(for kind: String) -> Int {
+        switch kind {
+        case "FSD": return commander.data.fsdGrade
+        case "SHIELD": return commander.data.shieldGrade
+        case "THRUSTER": return commander.data.thrusterGrade
+        default: return commander.data.weaponGrade
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(headerText)
-                .font(.system(size: 15, weight: .bold, design: .monospaced))
-                .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: StarfallTheme.Spacing.sm) {
+            StarportSectionAccentBanner(
+                code: "FIT // OUTFITTING",
+                detail: "CORE INTERNALS & HARDPOINTS — \(commander.activeHull.name.uppercased())",
+                tone: .steel
+            )
 
-            OutfittingUpgradeRow(
-                title: "FRAME SHIFT DRIVE (JUMP RANGE)",
-                currentGrade: commander.data.fsdGrade,
-                costCR: 18_000,
-                onUpgrade: { commander.upgradeModule(kind: "FSD", costCR: 18_000) }
-            )
-            OutfittingUpgradeRow(
-                title: "BI-WEAVE SHIELD GENERATOR",
-                currentGrade: commander.data.shieldGrade,
-                costCR: 15_000,
-                onUpgrade: { commander.upgradeModule(kind: "SHIELD", costCR: 15_000) }
-            )
-            OutfittingUpgradeRow(
-                title: "A-RATED VECTOR THRUSTERS",
-                currentGrade: commander.data.thrusterGrade,
-                costCR: 16_000,
-                onUpgrade: { commander.upgradeModule(kind: "THRUSTER", costCR: 16_000) }
-            )
-            OutfittingUpgradeRow(
-                title: "OVERCHARGED GIMBAL WEAPON ARRAY",
-                currentGrade: commander.data.weaponGrade,
-                costCR: 20_000,
-                onUpgrade: { commander.upgradeModule(kind: "WEAPON", costCR: 20_000) }
-            )
-            Spacer()
+            derivedSpecsStrip
+
+            ScrollView {
+                VStack(spacing: StarfallTheme.Spacing.sm) {
+                    ForEach(Array(Self.slots.enumerated()), id: \.element.id) { index, slot in
+                        OutfittingUpgradeRow(
+                            title: slot.title,
+                            detail: slot.detail,
+                            currentGrade: grade(for: slot.moduleKind),
+                            costCR: slot.costCR,
+                            canAfford: commander.data.credits >= slot.costCR,
+                            isFocused: isPaneFocused && focusedRowIndex == index,
+                            onSelect: {
+                                onFocusPane()
+                                focusedRowIndex = index
+                            },
+                            onUpgrade: {
+                                onFocusPane()
+                                focusedRowIndex = index
+                                commander.upgradeModule(kind: slot.moduleKind, costCR: slot.costCR)
+                            }
+                        )
+                    }
+                }
+            }
         }
-        .padding(14)
+    }
+
+    private var derivedSpecsStrip: some View {
+        HStack(spacing: StarfallTheme.Spacing.sm) {
+            StarfallTelemetryReadout(label: "JUMP", value: String(format: "%.1f", commander.jumpRangeLY), unit: "LY", tone: .steel, isCompact: true)
+            StarfallTelemetryReadout(label: "SHIELD", value: String(format: "x%.2f", commander.shieldBonusMultiplier), tone: .nominal, isCompact: true)
+            StarfallTelemetryReadout(label: "THRUST", value: String(format: "x%.2f", commander.thrusterBonusMultiplier), tone: .steel, isCompact: true)
+            StarfallTelemetryReadout(label: "WEAPONS", value: String(format: "x%.2f", commander.weaponBonusMultiplier), tone: .caution, isCompact: true)
+        }
     }
 }
 
 private struct OutfittingUpgradeRow: View {
     let title: String
+    let detail: String
     let currentGrade: Int
     let costCR: Int
+    let canAfford: Bool
+    let isFocused: Bool
+    let onSelect: () -> Void
     let onUpgrade: () -> Void
 
-    private var classLetter: String {
+    private var isMaxed: Bool { currentGrade >= 4 }
+
+    private var classLabel: String {
         switch currentGrade {
-        case 1: return "CLASS D (STOCK)"
-        case 2: return "CLASS C"
-        case 3: return "CLASS B"
-        default: return "CLASS A (MAX)"
+        case 1: return "CLASS D // STOCK"
+        case 2: return "CLASS C // ENHANCED"
+        case 3: return "CLASS B // NAVAL SPEC"
+        default: return "CLASS A // MAX GRADE"
         }
     }
 
-    private var isMaxed: Bool {
-        currentGrade >= 4
+    private var rowTone: StarfallTone {
+        if isMaxed { return .nominal }
+        return canAfford ? .steel : .neutral
     }
 
-    private var btnTitle: String {
-        isMaxed ? "MAX CLASS A" : "UPGRADE (\(costCR) CR)"
-    }
-
-    private var btnBgColor: Color {
-        isMaxed ? Color.white.opacity(0.08) : Color.orange.opacity(0.26)
-    }
-
-    private var btnFgColor: Color {
-        isMaxed ? .secondary : .orange
+    private var buttonTitle: String {
+        isMaxed ? "MAX CLASS A" : "UPGRADE \(costCR.formatted(.number)) CR"
     }
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
-                Text("INSTALLED: \(classLetter)")
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.cyan)
+        StarfallTacticalRow(
+            title: title,
+            subtitle: "\(classLabel) — \(detail)",
+            tone: rowTone,
+            isSelected: isMaxed,
+            isFocused: isFocused
+        ) {
+            HStack(spacing: StarfallTheme.Spacing.md) {
+                OutfittingTierPipBar(currentGrade: currentGrade)
+                StarfallTerminalButton(
+                    title: buttonTitle,
+                    tone: isMaxed ? .nominal : .caution,
+                    isFocused: isFocused && !isMaxed,
+                    isDisabled: isMaxed,
+                    action: onUpgrade
+                )
             }
-            Spacer()
-            Button(action: onUpgrade) {
-                Text(btnTitle)
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(btnBgColor)
-                    .foregroundStyle(btnFgColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-            .disabled(isMaxed)
         }
-        .padding(12)
-        .background(Color.white.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
     }
 }
 
-private struct CodexEntryItem: Identifiable {
+private struct CodexEntryItem: Identifiable, Sendable {
     let id: String
+    let code: String
     let category: String
     let title: String
     let bodyText: String
     let artworkName: String
+    let tone: StarfallTone
 }
 
 struct CodexAndHandbookPane: View {
+    let isPaneFocused: Bool
+    @Binding var focusedRowIndex: Int
+    let onFocusPane: () -> Void
+
     private static let entries: [CodexEntryItem] = [
         CodexEntryItem(
             id: "guide_flight",
-            category: "PILOT'S HANDBOOK • FLIGHT & DOGFIGHTING",
-            title: "BLUE-ZONE AGILITY & POWER DISTRIBUTOR PIPS (SYS / ENG / WEP)",
-            bodyText: "Keep your throttle inside the glowing cyan Blue Zone (40%–65%) during dogfights for a +35% pitch and yaw turn-rate boost. Use D-Pad (or touch SYS/ENG/WEP buttons) to route reactor power: 4 Pips to SYS cuts incoming shield damage by 52% and speeds shield regen; 4 Pips to ENG maximizes cruise speed and boost recharge; 4 Pips to WEP keeps your Pulse Lasers and Multi-Cannons firing continuously.",
-            artworkName: "art_ship_viper"
+            code: "DOC-01",
+            category: "PILOT'S HANDBOOK // FLIGHT & DOGFIGHTING",
+            title: "OPTIMAL TURN BAND & REACTOR PIPS (SYS / ENG / WEP)",
+            bodyText: "Keep your throttle inside the Optimal Turn Band (40%–65%) during dogfights for a +35% pitch and yaw turn-rate boost. Use D-Pad (or touch SYS/ENG/WEP controls) to route reactor power: 4 Pips to SYS cuts incoming shield damage by 52% and speeds shield regen; 4 Pips to ENG maximizes cruise speed and boost recharge; 4 Pips to WEP sustains continuous Pulse Laser and Multi-Cannon fire.",
+            artworkName: "art_ship_viper",
+            tone: .steel
         ),
         CodexEntryItem(
             id: "guide_overview",
-            category: "PILOT'S HANDBOOK • EVE TACTICAL OVERVIEW",
-            title: "USING THE COLLAPSIBLE RIGHT-HAND TACTICAL OVERVIEW",
-            bodyText: "Tap any contact in the top-right EVE Overview list (Pirates, Mineable Asteroids, Ore Canisters, Stations, or Signal Sources) and tap APPROACH or ORBIT 500M to engage hands-free flight assist. Touching the flight stick at any time immediately returns you to manual control.",
-            artworkName: "art_ship_cobra"
+            code: "DOC-02",
+            category: "PILOT'S HANDBOOK // TACTICAL CONTACT TABLE",
+            title: "OPERATING THE COLLAPSIBLE SENSOR CONTACT OVERVIEW",
+            bodyText: "Select any contact in the top-right Tactical Contact Table (Hostiles, Mineable Asteroids, Ore Canisters, Stations, or Signal Sources) and engage APPROACH or ORBIT 500M for hands-free flight assist. Moving the flight stick at any time immediately restores manual attitude authority.",
+            artworkName: "art_ship_cobra",
+            tone: .steel
         ),
         CodexEntryItem(
             id: "guide_mining",
-            category: "PILOT'S HANDBOOK • ASTEROID MINING & SALVAGE",
-            title: "THERMAL LASER MINING & MAGNETIC TRACTOR SCOOP",
-            bodyText: "Supercruise to Asteroid Belt Alpha or a Crystalline Anomaly and fire your Pulse Lasers at mineral-rich asteroids (Titanium, Core Crystal, or Void Opals). At 50% and 0% rock integrity, glowing 3D Ore Canisters fracture into space. Fly within 130m–260m (or tap TRACTOR on the Overview) to beam canisters into your hold.",
-            artworkName: "art_ship_atlas"
+            code: "DOC-03",
+            category: "PILOT'S HANDBOOK // ASTEROID MINING & SALVAGE",
+            title: "THERMAL LASER EXTRACTION & MAGNETIC TRACTOR SCOOP",
+            bodyText: "Engage In-System Cruise to Asteroid Belt Alpha or a Crystalline Anomaly and fire Pulse Lasers at mineral-rich asteroids (Titanium, Core Crystal Ore, or Deep-Veined Opals). At 50% and 0% rock integrity, 3D Ore Canisters fracture into space. Close within 130m–260m (or select TRACTOR on the Tactical Contact Table) to beam canisters aboard.",
+            artworkName: "art_ship_atlas",
+            tone: .nominal
         ),
         CodexEntryItem(
             id: "lore_sol",
-            category: "GALNET ARCHIVE • 3312 HUMAN BUBBLE",
+            code: "DSP-04",
+            category: "STARFALL DISPATCH // 3312 SOL CORRIDOR",
             title: "THE SOL CORRIDOR & GAGARIN GATEWAY",
-            bodyText: "Following the activation of the first Frame Shift Witch-Space conduits, humanity expanded across the 20-light-year Solar Neighbourhood. Gagarin Gateway in high Earth orbit serves as the primary High-Tech logistics ring for independent Commanders licensed by the Pilots' Guild.",
-            artworkName: "art_starport_concourse"
+            bodyText: "Following the activation of the first Tachyon Phase Transit corridors, humanity expanded across the 20-light-year Solar Neighbourhood. Gagarin Gateway in high Earth orbit serves as the primary High-Tech logistics ring and docking aperture for independent Commanders licensed by the Pilots' Guild.",
+            artworkName: "art_starport_concourse",
+            tone: .caution
         ),
         CodexEntryItem(
             id: "lore_forsaken",
-            category: "GALNET ARCHIVE • FRONTIER MYSTERIES",
+            code: "DSP-05",
+            category: "STARFALL DISPATCH // FRONTIER TELEMETRY",
             title: "THE FORSAKEN RELAY INCIDENT & ROGUE DRONE SWARMS",
             bodyText: "Deep-space telemetry relays across Barnard's Star, Wolf 359, and Sol have gone dark following raids by autonomous 'Vortex' aggressor wings. Salvage crews recovering Ancient Salvage Cores from shattered relay hulks report encrypted navigational beacons pointing toward uncharted sectors.",
-            artworkName: "art_codex_hyperdrive"
+            artworkName: "art_codex_hyperdrive",
+            tone: .alert
         )
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("COMMANDER'S CODEX, PILOT'S HANDBOOK & GALNET ARCHIVES")
-                .font(.system(size: 15, weight: .bold, design: .monospaced))
-                .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: StarfallTheme.Spacing.sm) {
+            StarportSectionAccentBanner(
+                code: "LOG // DISPATCH",
+                detail: "PILOT'S HANDBOOK & SYSTEM TELEMETRY DISPATCHES",
+                tone: .steel
+            )
 
             ScrollView {
-                VStack(spacing: 10) {
-                    ForEach(Self.entries) { entry in
-                        CodexEntryCardView(entry: entry)
+                VStack(spacing: StarfallTheme.Spacing.sm) {
+                    ForEach(Array(Self.entries.enumerated()), id: \.element.id) { index, entry in
+                        CodexEntryCardView(
+                            entry: entry,
+                            isFocused: isPaneFocused && focusedRowIndex == index,
+                            onSelect: {
+                                onFocusPane()
+                                focusedRowIndex = index
+                            }
+                        )
                     }
                 }
             }
         }
-        .padding(14)
     }
 }
 
 private struct CodexEntryCardView: View {
     let entry: CodexEntryItem
+    let isFocused: Bool
+    let onSelect: () -> Void
+
+    private var cardFill: Color { isFocused ? StarfallTheme.Colors.panelElevated : StarfallTheme.Colors.panelInset }
+    private var cardBorder: Color { isFocused ? StarfallTheme.Colors.focusRing : StarfallTheme.Colors.hairline }
+    private var cardBorderWidth: CGFloat { isFocused ? StarfallTheme.Border.emphasis : StarfallTheme.Border.standard }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(entry.artworkName)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 148, height: 96)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7)
-                        .stroke(Color.cyan.opacity(0.55), lineWidth: 1.2)
-                )
+        HStack(alignment: .top, spacing: StarfallTheme.Spacing.md) {
+            HangarBayArtworkFrame(
+                assetName: entry.artworkName,
+                bayCode: entry.code,
+                tone: entry.tone,
+                isFocused: isFocused,
+                height: 98
+            )
+            .frame(width: 156)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(entry.category)
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.cyan)
+            VStack(alignment: .leading, spacing: StarfallTheme.Spacing.xxs) {
+                StarfallStatusPip(label: entry.category, tone: entry.tone, isActive: true, isFilled: true)
                 Text(entry.title)
-                    .font(.system(size: 15, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(.orange)
+                    .font(StarfallTheme.Typography.stencilHeader)
+                    .tracking(0.6)
+                    .foregroundStyle(StarfallTheme.Colors.inkPrimary)
                 Text(entry.bodyText)
-                    .font(.system(size: 14, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.white)
+                    .font(StarfallTheme.Typography.body)
+                    .foregroundStyle(StarfallTheme.Colors.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color.white.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(StarfallTheme.Spacing.sm)
+        .background(RoundedRectangle(cornerRadius: StarfallTheme.Radius.tight).fill(cardFill))
+        .overlay {
+            RoundedRectangle(cornerRadius: StarfallTheme.Radius.tight)
+                .strokeBorder(cardBorder, lineWidth: cardBorderWidth)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
     }
 }
