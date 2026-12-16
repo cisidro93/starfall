@@ -68,12 +68,12 @@ enum SolSceneBuilder {
         let sunDir = simd_normalize(SIMD3<Double>(0.74, 0.32, -0.59))
         let sunWorldPos = sunDir * (earthBody.semiMajorAxisKm * 1_000.0)
 
-        // 1. Directional sunlight aligned with the Star's true direction
+        // 1. High-contrast hard space directional sunlight + cool planetary earthshine rim bounce
         let sunLightEntity = Entity()
         sunLightEntity.name = "SolDirectionalLight"
         let dirLight = DirectionalLightComponent(
-            color: UIColor(red: 1.0, green: 0.96, blue: 0.88, alpha: 1.0),
-            intensity: 3_200
+            color: UIColor(red: 1.0, green: 0.96, blue: 0.89, alpha: 1.0),
+            intensity: 4_800
         )
         sunLightEntity.components.set(dirLight)
         sunLightEntity.look(
@@ -86,8 +86,8 @@ enum SolSceneBuilder {
         let earthshineLight = Entity()
         earthshineLight.name = "EarthshineFillLight"
         let fillLight = DirectionalLightComponent(
-            color: UIColor(red: 0.25, green: 0.50, blue: 0.85, alpha: 1.0),
-            intensity: 380
+            color: UIColor(red: 0.22, green: 0.44, blue: 0.78, alpha: 1.0),
+            intensity: 440
         )
         earthshineLight.components.set(fillLight)
         earthshineLight.look(
@@ -121,7 +121,7 @@ enum SolSceneBuilder {
         root.addChild(moonEntity)
         planetaryEntities.append(moonEntity)
 
-        // 3. Build Gagarin Gateway ring station 900 m ahead of player spawn
+        // 3. Build Gagarin Gateway industrial ring station 900 m ahead of player spawn
         let stationWorldPos = SIMD3<Double>(0.0, 0.0, -900.0)
         let (stationEntity, rotatingWheel) = StationArchitectureBuilder.makeRingStationEntity(
             name: stationTitle,
@@ -129,10 +129,10 @@ enum SolSceneBuilder {
         )
         root.addChild(stationEntity)
 
-        // 4. Build approach corridor navigation buoys leading toward the docking slot
+        // 4. Build framed industrial approach-corridor beacon pylons leading to the docking aperture
         StationArchitectureBuilder.makeApproachBuoys(into: root, stationWorldPos: stationWorldPos)
 
-        // 5. Build space-dust speed reference particles around player
+        // 5. Build subtle ice-white/steel space-dust speed reference motes around player
         let (dustEntities, dustOffsets) = StationArchitectureBuilder.makeSpaceDustPool(
             into: root,
             count: 75,
@@ -161,125 +161,14 @@ enum SolSceneBuilder {
         )
     }
 
-    /// Dynamically re-themes the 3D star, sunlight, planet, and procedural planetary rings when jumping to a new star system!
+    /// Dynamically re-themes the 3D star photosphere/corona, hard space lighting, primary planet,
+    /// cloud deck, atmosphere, and annular ring system when jumping to a new star system.
     static func applySystemVisuals(to env: inout BuiltSolEnvironment, system: StarSystem) {
         let star = system.stars.first!
         let stnName = system.settlement?.stations.first?.name ?? "\(system.name) Gateway"
         env.stationName = stnName
 
-        let coreColor: UIColor
-        let innerColor: UIColor
-        let outerColor: UIColor
-        let lightColor: UIColor
-
-        switch star.stellarClass {
-        case .O, .B, .A:
-            // Brilliant Blue-White Star (e.g., Sirius)
-            coreColor = UIColor(red: 0.85, green: 0.94, blue: 1.00, alpha: 1.0)
-            innerColor = UIColor(red: 0.38, green: 0.78, blue: 1.00, alpha: 1.0)
-            outerColor = UIColor(red: 0.18, green: 0.52, blue: 1.00, alpha: 1.0)
-            lightColor = UIColor(red: 0.86, green: 0.94, blue: 1.00, alpha: 1.0)
-        case .F, .G:
-            // Golden-White Solar Star (e.g., Sol, Alpha Centauri A, Tau Ceti)
-            coreColor = UIColor(red: 1.00, green: 0.96, blue: 0.82, alpha: 1.0)
-            innerColor = UIColor(red: 1.00, green: 0.80, blue: 0.35, alpha: 1.0)
-            outerColor = UIColor(red: 1.00, green: 0.58, blue: 0.16, alpha: 1.0)
-            lightColor = UIColor(red: 1.00, green: 0.96, blue: 0.88, alpha: 1.0)
-        case .K:
-            // Warm Amber-Orange Star (e.g., Epsilon Eridani, Alpha Centauri B)
-            coreColor = UIColor(red: 1.00, green: 0.78, blue: 0.45, alpha: 1.0)
-            innerColor = UIColor(red: 1.00, green: 0.52, blue: 0.18, alpha: 1.0)
-            outerColor = UIColor(red: 0.90, green: 0.30, blue: 0.10, alpha: 1.0)
-            lightColor = UIColor(red: 1.00, green: 0.82, blue: 0.62, alpha: 1.0)
-        default:
-            // Deep Crimson Red Dwarf (e.g., Barnard's Star, Proxima, Wolf 359)
-            coreColor = UIColor(red: 1.00, green: 0.46, blue: 0.32, alpha: 1.0)
-            innerColor = UIColor(red: 0.98, green: 0.24, blue: 0.16, alpha: 1.0)
-            outerColor = UIColor(red: 0.78, green: 0.10, blue: 0.10, alpha: 1.0)
-            lightColor = UIColor(red: 1.00, green: 0.68, blue: 0.58, alpha: 1.0)
-        }
-
-        env.sunCoreEntity.model?.materials = [UnlitMaterial(color: coreColor)]
-        var inMat = UnlitMaterial(color: innerColor)
-        inMat.blending = .transparent(opacity: .init(floatLiteral: 0.42))
-        env.sunInnerGlowEntity.model?.materials = [inMat]
-
-        var outMat = UnlitMaterial(color: outerColor)
-        outMat.blending = .transparent(opacity: .init(floatLiteral: 0.18))
-        env.sunOuterGlowEntity.model?.materials = [outMat]
-
-        env.sunLightEntity.components.set(
-            DirectionalLightComponent(color: lightColor, intensity: 3_200)
-        )
-
-        // Update Primary Planet & Procedural Planetary Ring System
-        let isSol = system.name == "Sol"
-        var planetMat = SimpleMaterial()
-        var atmoColor = UIColor(red: 0.32, green: 0.72, blue: 1.0, alpha: 1.0)
-
-        let terranTex = loadAssetTexture("tex_planet_terran") ?? PlanetaryGraphicsBuilder.makeProceduralEarthTexture(width: 256, height: 128)
-        let gasTex = loadAssetTexture("tex_planet_gas_giant")
-        let volcanicTex = loadAssetTexture("tex_planet_volcanic")
-
-        if isSol, let tex = terranTex {
-            planetMat.color = .init(tint: .white, texture: .init(tex))
-            env.primaryPlanetRingEntity.isEnabled = false
-        } else {
-            let seed = Int(system.id.rawValue % 5)
-            switch seed {
-            case 0:
-                // Ringed Azure Ice Giant
-                if let tex = gasTex {
-                    planetMat.color = .init(tint: UIColor(red: 0.55, green: 0.85, blue: 1.0, alpha: 1.0), texture: .init(tex))
-                } else {
-                    planetMat.color = .init(tint: UIColor(red: 0.22, green: 0.62, blue: 0.88, alpha: 1.0))
-                }
-                atmoColor = UIColor(red: 0.40, green: 0.88, blue: 1.0, alpha: 1.0)
-                env.primaryPlanetRingEntity.isEnabled = true
-            case 1:
-                // Crimson Volcanic / Lava World
-                if let tex = volcanicTex {
-                    planetMat.color = .init(tint: .white, texture: .init(tex))
-                } else {
-                    planetMat.color = .init(tint: UIColor(red: 0.68, green: 0.22, blue: 0.14, alpha: 1.0))
-                }
-                atmoColor = UIColor(red: 1.0, green: 0.42, blue: 0.18, alpha: 1.0)
-                env.primaryPlanetRingEntity.isEnabled = false
-            case 2:
-                // Ringed Amber Gas Giant
-                if let tex = gasTex {
-                    planetMat.color = .init(tint: .white, texture: .init(tex))
-                } else {
-                    planetMat.color = .init(tint: UIColor(red: 0.82, green: 0.58, blue: 0.32, alpha: 1.0))
-                }
-                atmoColor = UIColor(red: 1.0, green: 0.78, blue: 0.42, alpha: 1.0)
-                env.primaryPlanetRingEntity.isEnabled = true
-            case 3:
-                // Emerald Frontier Super-Earth
-                if let tex = terranTex {
-                    planetMat.color = .init(tint: UIColor(red: 0.65, green: 1.0, blue: 0.88, alpha: 1.0), texture: .init(tex))
-                } else {
-                    planetMat.color = .init(tint: UIColor(red: 0.14, green: 0.54, blue: 0.44, alpha: 1.0))
-                }
-                atmoColor = UIColor(red: 0.25, green: 0.92, blue: 0.72, alpha: 1.0)
-                env.primaryPlanetRingEntity.isEnabled = true
-            default:
-                // Deep Cobalt Ocean World
-                if let tex = terranTex {
-                    planetMat.color = .init(tint: UIColor(red: 0.78, green: 0.90, blue: 1.0, alpha: 1.0), texture: .init(tex))
-                } else {
-                    planetMat.color = .init(tint: UIColor(red: 0.16, green: 0.36, blue: 0.76, alpha: 1.0))
-                }
-                atmoColor = UIColor(red: 0.35, green: 0.68, blue: 1.0, alpha: 1.0)
-                env.primaryPlanetRingEntity.isEnabled = false
-            }
-        }
-        planetMat.roughness = .init(floatLiteral: 0.65)
-        planetMat.metallic = .init(floatLiteral: 0.08)
-        env.primaryPlanetModelEntity.model?.materials = [planetMat]
-
-        var atmoMat = UnlitMaterial(color: atmoColor)
-        atmoMat.blending = .transparent(opacity: .init(floatLiteral: 0.20))
-        env.primaryPlanetAtmoEntity.model?.materials = [atmoMat]
+        PlanetaryGraphicsBuilder.applyStarVisuals(to: env, stellarClass: star.stellarClass)
+        PlanetaryGraphicsBuilder.applyPrimaryPlanetVisuals(to: env, system: system)
     }
 }
