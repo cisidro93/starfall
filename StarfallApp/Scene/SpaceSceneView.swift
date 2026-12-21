@@ -31,22 +31,26 @@ final class SceneController: ObservableObject {
 
     let combat = CombatSystemManager()
 
-    // Fixed 60 Hz simulation state
-    @Published var flight = FlightComponent()
+    // Fixed 60 Hz simulation state (non-published to prevent 60–120 Hz SwiftUI thrashing)
+    var flight = FlightComponent()
     var playerWorldPos = WorldPositionComponent(.zero)
     var originFrame = FloatingOriginFrame(originWorldPosition: .zero, thresholdMetres: 2_000.0)
     var fixedAccumulator: Double = 0.0
     var stationRotationAngle: Float = 0.0
+    var pendingBoostToConsume: Bool = false
+    var appliedFOV: Float = -1.0
 
-    // EVE Tactical Autopilot state
+    // Tactical Autopilot state
     var autopilotMode: AutopilotFlightMode = .manual
     var orbitPhaseAngle: Float = 0.0
 
-    // Frame Shift Drive (Supercruise & Hyperspace Witch-Space) state
+    // Tachyon Drive (In-System Cruise & Phase Transit) state
     var fsdCountdown: Float = 0.0
     var pendingFSDWaypoint: NavigationWaypoint?
     var hyperspaceTimer: Float = 0.0
     var pendingHyperspaceSystem: SystemSummary?
+    var pendingFinalDestination: SystemSummary?
+    var pendingJumpFuelCost: Float = 0.0
 
     // Camera & viewport state for true perspective 3D->2D projection
     var cameraMode: ShipCameraMode = .cockpit
@@ -87,7 +91,7 @@ final class SceneController: ObservableObject {
         }
         combat.onPlayerDestroyedRescue = { [weak self, weak commander, weak navManager] in
             guard let self, let commander, let navManager else { return }
-            self.dockAtPrimaryStation(commander: commander, navManager: navManager)
+            self.dockAtPrimaryStation(commander: commander, navManager: navManager, bypassSpeedCheck: true)
             commander.postBanner("EMERGENCY ESCAPE POD RECOVERED • SHIP RESTORED AT \(navManager.primaryStationName.uppercased())", duration: 5.0)
         }
 
@@ -159,26 +163,63 @@ final class SceneController: ObservableObject {
         commander.postBanner("AUTOPILOT: ORBITING \(item.name) AT 500M")
     }
 
-    func initiateFSDJump(to waypoint: NavigationWaypoint, commander: CommanderProfile) {
+    func initiateFSDJump(to waypoint: NavigationWaypoint, commander: CommanderProfile, navManager: NavigationWaypointManager) {
+        guard fsdCountdown <= 0.0 && hyperspaceTimer <= 0.0 else { return }
         autopilotMode = .manual
+
+        if navManager.hasPrimaryStation, let env = solEnv {
+            let stationDist = simd_length(env.stationWorldPosition - playerWorldPos.position)
+            if stationDist < 350.0 {
+                CockpitAudioManager.shared.playUICancel()
+                commander.postBanner("MASS LOCKED • CLEAR STATION PERIMETER (> 350 M)", duration: 3.0)
+                return
+            }
+        }
+
         if let targetSys = waypoint.targetSystem {
-            pendingHyperspaceSystem = targetSys
+            guard let hopInfo = navManager.resolveJumpHop(for: targetSys, jumpRangeLY: commander.jumpRangeLY) else {
+                CockpitAudioManager.shared.playUICancel()
+                commander.postBanner(
+                    String(format: "DESTINATION OUT OF RANGE (%.1f LY MAX)", commander.jumpRangeLY),
+                    duration: 3.5
+                )
+                return
+            }
+            let fuelNeeded = NavigationWaypointManager.fuelRequiredTons(distanceLY: hopInfo.distanceLY)
+            guard commander.data.fuelTons >= fuelNeeded else {
+                CockpitAudioManager.shared.playUICancel()
+                commander.postBanner(
+                    String(format: "INSUFFICIENT FUEL (%.1f T REQ / %.1f T AVAIL)", fuelNeeded, commander.data.fuelTons),
+                    duration: 3.5
+                )
+                return
+            }
+            pendingHyperspaceSystem = hopInfo.hop
+            pendingFinalDestination = (hopInfo.totalHops > 1) ? targetSys : nil
+            pendingJumpFuelCost = fuelNeeded
             pendingFSDWaypoint = waypoint
-            fsdCountdown = 3.2
+            fsdCountdown = 2.4
             CockpitAudioManager.shared.playFSDCharge()
-            commander.postBanner("FRAME SHIFT DRIVE CHARGING → \(targetSys.name.uppercased())", duration: 3.5)
+            let hopLabel = hopInfo.totalHops > 1 ? " (HOP 1/\(hopInfo.totalHops))" : ""
+            commander.postBanner("TACHYON DRIVE CHARGING → \(hopInfo.hop.name.uppercased())\(hopLabel)", duration: 3.0)
         } else if waypoint.supportsLocalJump {
             pendingHyperspaceSystem = nil
+            pendingFinalDestination = nil
+            pendingJumpFuelCost = 0.0
             pendingFSDWaypoint = waypoint
             fsdCountdown = 2.0
             CockpitAudioManager.shared.playFSDCharge()
-            commander.postBanner("SUPERCRUISE CHARGING → \(waypoint.name.uppercased())", duration: 2.5)
+            commander.postBanner("IN-SYSTEM CRUISE CHARGING → \(waypoint.name.uppercased())", duration: 2.5)
         }
     }
 
     private func completeLocalSupercruiseDrop(to waypoint: NavigationWaypoint, commander: CommanderProfile) {
-        let offset = SIMD3<Double>(0.0, 16.0, 210.0)
-        playerWorldPos.position = waypoint.worldPosition + offset
+        let fromDest = playerWorldPos.position - waypoint.worldPosition
+        let fromLen = simd_length(fromDest)
+        let approachDir = fromLen > 1.0 ? (fromDest / fromLen) : SIMD3<Double>(0.0, 0.08, 1.0)
+        let normDir = simd_normalize(approachDir)
+        let safeOffsetDist = max(210.0, waypoint.radiusMetres * 1.85 + 240.0)
+        playerWorldPos.position = waypoint.worldPosition + normDir * safeOffsetDist
         let toDest = waypoint.worldPosition - playerWorldPos.position
         let dist = max(1.0, simd_length(toDest))
         let fwd = SIMD3<Float>(Float(toDest.x / dist), Float(toDest.y / dist), Float(toDest.z / dist))
@@ -189,10 +230,20 @@ final class SceneController: ObservableObject {
         originFrame.updateIfNeeded(playerWorldPosition: playerWorldPos.position)
         syncSceneTransforms(dt: 1.0 / 60.0)
         CockpitAudioManager.shared.playHyperspaceBoom()
-        commander.postBanner("DROPPED FROM SUPERCRUISE AT \(waypoint.name.uppercased())", duration: 3.5)
+        commander.postBanner("DROPPED FROM IN-SYSTEM CRUISE AT \(waypoint.name.uppercased())", duration: 3.5)
     }
 
-    func dockAtPrimaryStation(commander: CommanderProfile, navManager: NavigationWaypointManager) {
+    func dockAtPrimaryStation(commander: CommanderProfile, navManager: NavigationWaypointManager, bypassSpeedCheck: Bool = false) {
+        guard navManager.hasPrimaryStation else {
+            CockpitAudioManager.shared.playUICancel()
+            commander.postBanner("NO STARPORT IN THIS UNCHARTED SYSTEM", duration: 3.0)
+            return
+        }
+        if !bypassSpeedCheck && flight.speed > 120.0 {
+            CockpitAudioManager.shared.playUICancel()
+            commander.postBanner("REDUCE SPEED BELOW 120 M/S TO DOCK", duration: 2.8)
+            return
+        }
         autopilotMode = .manual
         flight.velocity = .zero
         flight.angularVelocity = .zero
@@ -234,28 +285,33 @@ final class SceneController: ObservableObject {
         input: InputStateComponent,
         navManager: NavigationWaypointManager,
         commander: CommanderProfile,
+        shouldSampleHUD: Bool,
         onToggleNavMap: () -> Void
-    ) -> FlightHUDTelemetry {
+    ) -> FlightHUDTelemetry? {
         let clampedDT = min(max(deltaTime, 0.001), 0.1)
         let fdt = Float(clampedDT)
 
-        navManager.jumpRangeLY = commander.jumpRangeLY
+        if navManager.jumpRangeLY != commander.jumpRangeLY {
+            navManager.jumpRangeLY = commander.jumpRangeLY
+        }
 
         if commander.statusBannerTimer > 0.0 {
             commander.statusBannerTimer = max(0.0, commander.statusBannerTimer - fdt)
             if commander.statusBannerTimer <= 0.0 {
-                commander.statusBannerMessage = "SYSTEMS NOMINAL • BLUE THROTTLE ZONE = +35% AGILITY"
+                commander.statusBannerMessage = "SYSTEMS NOMINAL • OPTIMAL TURN BAND = +35% AGILITY"
             }
         }
 
-        commander.stepCommsTicker(
-            dt: fdt,
-            systemName: navManager.currentSystem.name,
-            stationName: navManager.primaryStationName,
-            securityText: navManager.primarySecurityText
-        )
+        if !commander.isDocked {
+            commander.stepCommsTicker(
+                dt: fdt,
+                systemName: navManager.currentSystem.name,
+                stationName: navManager.primaryStationName,
+                securityText: navManager.primarySecurityText
+            )
+        }
 
-        // Handle active FSD charging & Witch-Space Hyperspace Tunnel
+        // Handle active Tachyon Drive charging & Phase Transit tunnel
         if fsdCountdown > 0.0 {
             fsdCountdown = max(0.0, fsdCountdown - fdt)
             if fsdCountdown <= 0.0 {
@@ -270,13 +326,18 @@ final class SceneController: ObservableObject {
         } else if hyperspaceTimer > 0.0 {
             hyperspaceTimer = max(0.0, hyperspaceTimer - fdt)
             if hyperspaceTimer <= 0.0, let destSys = pendingHyperspaceSystem {
+                let finalDest = pendingFinalDestination
+                let fuelSpent = pendingJumpFuelCost
                 pendingHyperspaceSystem = nil
+                pendingFinalDestination = nil
+                pendingJumpFuelCost = 0.0
                 pendingFSDWaypoint = nil
                 navManager.loadSystem(systemID: destSys.id)
                 if var currentEnv = solEnv {
                     SolSceneBuilder.applySystemVisuals(to: &currentEnv, system: navManager.currentSystem)
                     solEnv = currentEnv
                 }
+                commander.data.fuelTons = max(0.0, commander.data.fuelTons - fuelSpent)
                 commander.data.currentSystemRawID = destSys.id.rawValue
                 commander.data.systemsVisited += 1
                 commander.saveToDisk()
@@ -286,12 +347,26 @@ final class SceneController: ObservableObject {
                 flight.velocity = flight.forwardVector * 70.0
                 originFrame.updateIfNeeded(playerWorldPosition: .zero)
                 CockpitAudioManager.shared.playHyperspaceBoom()
-                commander.postBanner("ARRIVED IN \(destSys.name.uppercased()) SYSTEM (\(navManager.primarySecurityText))", duration: 5.0)
-                commander.postRadioComms(
-                    sender: "\(navManager.primaryStationName.uppercased()) CONTROL",
-                    message: "Welcome to \(destSys.name), Commander. Docking bays are open."
-                )
+                let extra = (finalDest != nil && finalDest?.id != destSys.id) ? " • RE-PLOT ROUTE TO \(finalDest!.name.uppercased())" : ""
+                commander.postBanner("ARRIVED IN \(destSys.name.uppercased()) (\(navManager.primarySecurityText))\(extra)", duration: 5.0)
+                if navManager.hasPrimaryStation {
+                    commander.postRadioComms(
+                        sender: "\(navManager.primaryStationName.uppercased()) CONTROL",
+                        message: "Welcome to \(destSys.name), Commander. Docking bays are open."
+                    )
+                }
             }
+            CockpitAudioManager.shared.updateFlightAudio(
+                speedFraction: 1.0,
+                throttle: 1.0,
+                isBoosting: false,
+                isDocked: false,
+                isHyperspace: true,
+                hullID: commander.activeHull.id,
+                isChaseCam: cameraMode == .chase
+            )
+            syncSceneTransforms(dt: fdt)
+            return shouldSampleHUD ? buildHUDTelemetry(input: input, navManager: navManager, commander: commander) : nil
         }
 
         if commander.isDocked {
@@ -303,7 +378,7 @@ final class SceneController: ObservableObject {
                 isHyperspace: false,
                 hullID: commander.activeHull.id
             )
-            return buildHUDTelemetry(input: input, navManager: navManager, commander: commander)
+            return shouldSampleHUD ? buildHUDTelemetry(input: input, navManager: navManager, commander: commander) : nil
         }
 
         if input.cameraToggleTriggered {
@@ -312,8 +387,8 @@ final class SceneController: ObservableObject {
         if input.galaxyMapTriggered {
             onToggleNavMap()
         }
-        if input.boostTriggered && flight.canBoost {
-            CockpitAudioManager.shared.playBoostSurge()
+        if input.boostTriggered {
+            pendingBoostToConsume = true
         }
 
         // Manual stick movement disengages EVE Autopilot
@@ -372,7 +447,8 @@ final class SceneController: ObservableObject {
         }
         var steps = 0
         while fixedAccumulator >= FlightPhysics.fixedTimeStep && steps < 6 {
-            FlightPhysics.stepFixedTick(
+            tickInput.boostTriggered = pendingBoostToConsume
+            let ignited = FlightPhysics.stepFixedTick(
                 flight: &flight,
                 input: tickInput,
                 worldPosition: &playerWorldPos,
@@ -381,17 +457,22 @@ final class SceneController: ObservableObject {
                 boostRechargeMultiplier: boostChargeMult,
                 targetAssistLocalDir: targetAssistDir
             )
-            tickInput.boostTriggered = false
+            if ignited {
+                CockpitAudioManager.shared.playBoostSurge()
+            }
+            pendingBoostToConsume = false
             fixedAccumulator -= FlightPhysics.fixedTimeStep
             steps += 1
         }
 
         originFrame.updateIfNeeded(playerWorldPosition: playerWorldPos.position)
 
-        // Check mail-slot automatic docking when player flies into the glowing cyan docking slot (< 45m from slot at (0, 0, -852))
-        let mailSlotWorldPos = SIMD3<Double>(0.0, 0.0, -852.0)
-        if simd_length(playerWorldPos.position - mailSlotWorldPos) < 42.0 && flight.speed < 140.0 {
-            dockAtPrimaryStation(commander: commander, navManager: navManager)
+        // Check Docking Aperture trigger when a station exists in this system (< 26m, < 95 m/s)
+        if navManager.hasPrimaryStation {
+            let mailSlotWorldPos = SIMD3<Double>(0.0, 0.0, -852.0)
+            if simd_length(playerWorldPos.position - mailSlotWorldPos) < 26.0 && flight.speed < 95.0 {
+                dockAtPrimaryStation(commander: commander, navManager: navManager, bypassSpeedCheck: true)
+            }
         }
 
         // Step combat drones, asteroid belt mining, canisters, friendly traffic & power distributor pips
@@ -432,7 +513,7 @@ final class SceneController: ObservableObject {
             localGForce: simd_length(flight.localGForce)
         )
 
-        return buildHUDTelemetry(input: input, navManager: navManager, commander: commander)
+        return shouldSampleHUD ? buildHUDTelemetry(input: input, navManager: navManager, commander: commander) : nil
     }
 
     private func syncSceneTransforms(dt: Float) {
@@ -489,9 +570,12 @@ final class SceneController: ObservableObject {
 
         let targetFOV: Float = (flight.isBoosting || hyperspaceTimer > 0.0) ? 72.0 : 60.0
         currentFOV += (targetFOV - currentFOV) * min(1.0, dt * 6.0)
-        var camComp = PerspectiveCameraComponent()
-        camComp.fieldOfViewInDegrees = currentFOV
-        cameraEntity.components.set(camComp)
+        if abs(currentFOV - appliedFOV) > 0.05 {
+            var camComp = PerspectiveCameraComponent()
+            camComp.fieldOfViewInDegrees = currentFOV
+            cameraEntity.components.set(camComp)
+            appliedFOV = currentFOV
+        }
 
         let lookQuat = simd_mul(
             simd_quatf(angle: freeLookYaw, axis: SIMD3<Float>(0, 1, 0)),
@@ -595,8 +679,8 @@ final class SceneController: ObservableObject {
             earthAltKm = 9_100.0
             moonDistKm = 384_400.0
         }
-        let isMassLocked = stationDist < 350.0
-        let canDock = stationDist < 1_500.0
+        let isMassLocked = navManager.hasPrimaryStation && stationDist < 350.0
+        let canDock = navManager.hasPrimaryStation && stationDist < 1_500.0
 
         let wp = navManager.activeWaypoint
         let wpDelta = wp.worldPosition - playerWorldPos.position
@@ -709,8 +793,9 @@ final class SceneController: ObservableObject {
         }
 
         let subsystemName = CombatDroneInstance.subsystems[combat.selectedSubsystemIndex % CombatDroneInstance.subsystems.count]
-        let inBlueZone = input.throttle >= 0.38 && input.throttle <= 0.66
-        let fsdCountStr = fsdCountdown > 0.0 ? String(format: "FSD CHARGING... %.1f s", fsdCountdown) : ""
+        let engMult = combat.distributor.engineSpeedMultiplier * commander.thrusterBonusMultiplier
+        let inBlueZone = (spd / max(1.0, flight.spec.maxSpeed * engMult)) >= 0.35 && (spd / max(1.0, flight.spec.maxSpeed * engMult)) <= 0.65
+        let fsdCountStr = fsdCountdown > 0.0 ? String(format: "DRIVE CHARGING... %.1f s", fsdCountdown) : ""
 
         return FlightHUDTelemetry(
             shipName: flight.spec.name,
@@ -725,8 +810,8 @@ final class SceneController: ObservableObject {
             autopilotStatusText: autopilotMode.statusText,
             isAudioMuted: CockpitAudioManager.shared.isMuted,
             speedMetresPerSec: spd,
-            maxSpeed: flight.spec.maxSpeed * combat.distributor.engineSpeedMultiplier * commander.thrusterBonusMultiplier,
-            boostSpeed: flight.spec.boostSpeed * commander.thrusterBonusMultiplier,
+            maxSpeed: flight.spec.maxSpeed * engMult,
+            boostSpeed: flight.spec.boostSpeed * engMult,
             throttle: input.throttle,
             isInBlueZone: inBlueZone,
             isBoosting: flight.isBoosting,
@@ -827,11 +912,13 @@ struct SpaceSceneView: View {
                         MainActor.assumeIsolated {
                             let currentInput = inputRef.pollTick(deltaTime: event.deltaTime)
                             var toggledMap = false
+                            let sampleHUD = metricsRef.shouldSampleHUD(deltaTime: event.deltaTime)
                             let latestHUD = controllerRef.stepFrame(
                                 deltaTime: event.deltaTime,
                                 input: currentInput,
                                 navManager: navRef,
                                 commander: cmdrRef,
+                                shouldSampleHUD: sampleHUD,
                                 onToggleNavMap: { toggledMap = true }
                             )
                             if toggledMap {
@@ -859,7 +946,7 @@ struct SpaceSceneView: View {
                     onSetThrottle: { inputManager.setThrottle($0) },
                     onOpenNavMap: { showHoloNavMap = true },
                     onCycleWaypoint: { navManager.cycleNextLocalWaypoint() },
-                    onEngageFSD: { sceneController.initiateFSDJump(to: navManager.activeWaypoint, commander: commander) },
+                    onEngageFSD: { sceneController.initiateFSDJump(to: navManager.activeWaypoint, commander: commander, navManager: navManager) },
                     onDockAtStation: { sceneController.dockAtPrimaryStation(commander: commander, navManager: navManager) },
                     onCycleTarget: { sceneController.combat.cycleNextTarget() },
                     onCycleSubsystem: {
@@ -894,7 +981,7 @@ struct SpaceSceneView: View {
                             sceneController.dockAtPrimaryStation(commander: commander, navManager: navManager)
                         } else if let wpID = item.waypointID, let wp = navManager.localWaypoints.first(where: { $0.id == wpID }) {
                             navManager.selectWaypoint(wp)
-                            sceneController.initiateFSDJump(to: wp, commander: commander)
+                            sceneController.initiateFSDJump(to: wp, commander: commander, navManager: navManager)
                         } else {
                             sceneController.engageOverviewApproach(item, inputManager: inputManager, commander: commander)
                         }
@@ -923,7 +1010,10 @@ struct SpaceSceneView: View {
                     HStack {
                         Spacer()
                         FlightTuningDrawerView(
-                            spec: $sceneController.flight.spec,
+                            spec: Binding(
+                                get: { sceneController.flight.spec },
+                                set: { sceneController.flight.spec = $0 }
+                            ),
                             deadZone: $inputManager.deadZone,
                             responseExponent: $inputManager.responseExponent,
                             modernSteerMode: $inputManager.modernSteerMode,
@@ -948,7 +1038,7 @@ struct SpaceSceneView: View {
                         playerWorldPosition: sceneController.playerWorldPos.position,
                         isMassLocked: metrics.hud.isMassLocked,
                         onEngageLocalJump: { wp in
-                            sceneController.initiateFSDJump(to: wp, commander: commander)
+                            sceneController.initiateFSDJump(to: wp, commander: commander, navManager: navManager)
                         },
                         onClose: { showHoloNavMap = false }
                     )

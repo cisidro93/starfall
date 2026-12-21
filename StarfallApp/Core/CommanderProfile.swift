@@ -97,7 +97,8 @@ final class CommanderProfile: ObservableObject {
     @Published var isDocked: Bool = false
     @Published var dockedStationName: String = "Gagarin Gateway"
     @Published var statusBannerMessage: String = "SYSTEMS ONLINE • BLUE THROTTLE ZONE = MAX AGILITY"
-    @Published var statusBannerTimer: Float = 4.0
+    /// Non-published timer so banner countdown doesn't invalidate SwiftUI every frame.
+    var statusBannerTimer: Float = 4.0
 
     // Live Procedural Radio Comms Ticker
     @Published var radioSender: String = "FLIGHT CONTROL"

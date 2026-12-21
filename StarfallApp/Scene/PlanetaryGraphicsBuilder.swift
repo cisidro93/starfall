@@ -168,29 +168,22 @@ enum PlanetaryGraphicsBuilder {
         let ringTint: UIColor
         let showClouds: Bool
         let showRings: Bool
+        let desiredUSDZ: String
+        let disableProceduralRings: Bool
+
+        let primaryBody = (system.name == "Sol")
+            ? system.bodies.first(where: { $0.name == "Earth" })
+            : system.bodies.first
 
         if system.name == "Sol" {
             planetMat = makeTerranPlanetMaterial(tint: .white, texture: terranTex)
             atmoColor = UIColor(red: 0.34, green: 0.68, blue: 0.98, alpha: 1.0)
             ringTint = UIColor(red: 0.90, green: 0.84, blue: 0.74, alpha: 1.0)
             showClouds = true; showRings = false
-        } else {
-            switch Int(system.id.rawValue % 5) {
-            case 0:
-                planetMat = makeGasGiantMaterial(
-                    tint: UIColor(red: 0.58, green: 0.84, blue: 0.98, alpha: 1.0),
-                    fallbackColor: UIColor(red: 0.24, green: 0.58, blue: 0.84, alpha: 1.0),
-                    texture: gasTex
-                )
-                atmoColor = UIColor(red: 0.42, green: 0.80, blue: 0.98, alpha: 1.0)
-                ringTint = UIColor(red: 0.78, green: 0.88, blue: 0.98, alpha: 1.0)
-                showClouds = false; showRings = true
-            case 1:
-                planetMat = makeVolcanicPlanetMaterial(texture: volcanicTex)
-                atmoColor = UIColor(red: 0.96, green: 0.40, blue: 0.18, alpha: 1.0)
-                ringTint = UIColor(red: 0.72, green: 0.52, blue: 0.42, alpha: 1.0)
-                showClouds = false; showRings = false
-            case 2:
+            desiredUSDZ = "planet_terran"; disableProceduralRings = false
+        } else if let body = primaryBody {
+            switch body.kind {
+            case .gasGiant:
                 planetMat = makeGasGiantMaterial(
                     tint: .white,
                     fallbackColor: UIColor(red: 0.80, green: 0.58, blue: 0.34, alpha: 1.0),
@@ -198,24 +191,49 @@ enum PlanetaryGraphicsBuilder {
                 )
                 atmoColor = UIColor(red: 0.96, green: 0.76, blue: 0.46, alpha: 1.0)
                 ringTint = UIColor(red: 0.95, green: 0.85, blue: 0.68, alpha: 1.0)
-                showClouds = false; showRings = true
-            case 3:
+                showClouds = false; showRings = body.hasRings
+                desiredUSDZ = "planet_gas_ringed"; disableProceduralRings = true
+            case .iceGiant:
+                planetMat = makeGasGiantMaterial(
+                    tint: UIColor(red: 0.58, green: 0.84, blue: 0.98, alpha: 1.0),
+                    fallbackColor: UIColor(red: 0.24, green: 0.58, blue: 0.84, alpha: 1.0),
+                    texture: gasTex
+                )
+                atmoColor = UIColor(red: 0.42, green: 0.80, blue: 0.98, alpha: 1.0)
+                ringTint = UIColor(red: 0.78, green: 0.88, blue: 0.98, alpha: 1.0)
+                showClouds = false; showRings = body.hasRings
+                desiredUSDZ = "planet_gas_ringed"; disableProceduralRings = true
+            case .metalRich, .rocky where body.temperatureK > 450.0:
+                planetMat = makeVolcanicPlanetMaterial(texture: volcanicTex)
+                atmoColor = UIColor(red: 0.96, green: 0.40, blue: 0.18, alpha: 1.0)
+                ringTint = UIColor(red: 0.72, green: 0.52, blue: 0.42, alpha: 1.0)
+                showClouds = false; showRings = body.hasRings
+                desiredUSDZ = "planet_volcanic"; disableProceduralRings = true
+            case .earthLike, .waterWorld:
                 planetMat = makeTerranPlanetMaterial(
-                    tint: UIColor(red: 0.68, green: 0.96, blue: 0.86, alpha: 1.0),
+                    tint: UIColor(red: 0.72, green: 0.92, blue: 0.94, alpha: 1.0),
                     texture: terranTex
                 )
-                atmoColor = UIColor(red: 0.32, green: 0.86, blue: 0.72, alpha: 1.0)
-                ringTint = UIColor(red: 0.82, green: 0.90, blue: 0.92, alpha: 1.0)
-                showClouds = true; showRings = true
+                atmoColor = UIColor(red: 0.34, green: 0.72, blue: 0.92, alpha: 1.0)
+                ringTint = UIColor(red: 0.82, green: 0.88, blue: 0.94, alpha: 1.0)
+                showClouds = true; showRings = body.hasRings
+                desiredUSDZ = "planet_terran"; disableProceduralRings = false
             default:
                 planetMat = makeTerranPlanetMaterial(
-                    tint: UIColor(red: 0.76, green: 0.88, blue: 1.0, alpha: 1.0),
-                    texture: terranTex
+                    tint: UIColor(red: 0.76, green: 0.80, blue: 0.86, alpha: 1.0),
+                    texture: SolSceneBuilder.loadAssetTexture("tex_moon_cratered") ?? terranTex
                 )
-                atmoColor = UIColor(red: 0.36, green: 0.66, blue: 0.98, alpha: 1.0)
+                atmoColor = UIColor(red: 0.56, green: 0.68, blue: 0.82, alpha: 1.0)
                 ringTint = UIColor(red: 0.80, green: 0.86, blue: 0.94, alpha: 1.0)
-                showClouds = true; showRings = false
+                showClouds = false; showRings = body.hasRings
+                desiredUSDZ = "planet_moon"; disableProceduralRings = false
             }
+        } else {
+            planetMat = makeVolcanicPlanetMaterial(texture: volcanicTex)
+            atmoColor = UIColor(red: 0.96, green: 0.40, blue: 0.18, alpha: 1.0)
+            ringTint = UIColor(red: 0.72, green: 0.52, blue: 0.42, alpha: 1.0)
+            showClouds = false; showRings = false
+            desiredUSDZ = "planet_moon"; disableProceduralRings = true
         }
 
         env.primaryPlanetModelEntity.model?.materials = [planetMat]
@@ -224,26 +242,6 @@ enum PlanetaryGraphicsBuilder {
 
         if let outerLimb = env.primaryPlanetAtmoEntity.findEntity(named: outerAtmoLimbEntityName) as? ModelEntity {
             outerLimb.model?.materials = [makeTransparentUnlit(color: atmoColor, opacity: 0.055)]
-        }
-
-        let desiredUSDZ: String
-        let disableProceduralRings: Bool
-
-        if system.name == "Sol" {
-            desiredUSDZ = "planet_terran"
-            disableProceduralRings = false
-        } else {
-            switch Int(system.id.rawValue % 5) {
-            case 0, 2:
-                desiredUSDZ = "planet_gas_ringed"
-                disableProceduralRings = true
-            case 1:
-                desiredUSDZ = "planet_volcanic"
-                disableProceduralRings = true
-            default:
-                desiredUSDZ = "planet_terran"
-                disableProceduralRings = false
-            }
         }
 
         if let container = env.primaryPlanetModelEntity.parent,

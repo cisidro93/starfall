@@ -38,6 +38,19 @@ enum WaypointKind: String, Sendable, CaseIterable {
         case .jumpTarget: return .cyan
         }
     }
+
+    var tone: StarfallTone {
+        switch self {
+        case .station: return .steel
+        case .miningBelt: return .caution
+        case .combatZone: return .alert
+        case .beacon: return .nominal
+        case .planet: return .caution
+        case .moon: return .neutral
+        case .star: return .caution
+        case .jumpTarget: return .steel
+        }
+    }
 }
 
 struct NavigationWaypoint: Identifiable, Hashable, Sendable {
@@ -107,8 +120,41 @@ final class NavigationWaypointManager: ObservableObject {
         loadSystem(systemID: sol.id)
     }
 
+    var hasPrimaryStation: Bool {
+        currentSystem.settlement != nil
+    }
+
     var primaryStationName: String {
-        currentSystem.settlement?.stations.first?.name ?? "\(currentSystem.name) Orbital"
+        currentSystem.settlement?.stations.first?.name ?? "Uncharted Sector"
+    }
+
+    static func fuelRequiredTons(distanceLY: Double) -> Float {
+        max(0.8, Float(distanceLY) * 0.28)
+    }
+
+    /// Resolves the next valid single hop along the route (or nil if completely unreachable).
+    func resolveJumpHop(for targetSys: SystemSummary, jumpRangeLY: Double) -> (hop: SystemSummary, distanceLY: Double, hopIndex: Int, totalHops: Int)? {
+        let currentPos = currentSystem.summary.position
+        let directDist = simd_length(SIMD3<Double>(
+            targetSys.position.x - currentPos.x,
+            targetSys.position.y - currentPos.y,
+            targetSys.position.z - currentPos.z
+        ))
+        if directDist <= jumpRangeLY {
+            return (targetSys, directDist, 1, 1)
+        }
+        guard let route = galaxy.route(from: currentSystem.id, to: targetSys.id, jumpRange: jumpRangeLY),
+              route.count >= 2 else {
+            return nil
+        }
+        let nextHop = route[1]
+        let hopDist = simd_length(SIMD3<Double>(
+            nextHop.position.x - currentPos.x,
+            nextHop.position.y - currentPos.y,
+            nextHop.position.z - currentPos.z
+        ))
+        guard hopDist <= jumpRangeLY + 0.05 else { return nil }
+        return (nextHop, hopDist, 1, route.count - 1)
     }
 
     var primaryEconomy: Economy {
@@ -252,8 +298,13 @@ final class NavigationWaypointManager: ObservableObject {
             supportsLocalJump: true
         )
 
-        self.localWaypoints = [stnWP, beltWP, patrolWP, derelictWP, navBeaconWP, ussWP]
-        self.activeWaypoint = stnWP
+        if sys.settlement != nil {
+            self.localWaypoints = [stnWP, beltWP, patrolWP, derelictWP, navBeaconWP, ussWP]
+            self.activeWaypoint = stnWP
+        } else {
+            self.localWaypoints = [beltWP, patrolWP, derelictWP, navBeaconWP, ussWP]
+            self.activeWaypoint = beltWP
+        }
 
         // Build System Bodies & Stations
         var sysWPs: [NavigationWaypoint] = []
@@ -275,8 +326,9 @@ final class NavigationWaypointManager: ObservableObject {
 
         let stations = sys.settlement?.stations ?? []
         for (idx, body) in sys.bodies.enumerated() {
+            let isPrimaryAnchor = (sys.name == "Sol") ? (body.name == "Earth") : (idx == 0)
             let bodyPos: SIMD3<Double>
-            if idx == 0 || body.name == "Earth" {
+            if isPrimaryAnchor {
                 bodyPos = planetWorldPos
             } else {
                 let angle = Double(idx) * 1.15 + 0.4
@@ -301,13 +353,17 @@ final class NavigationWaypointManager: ObservableObject {
                     worldPosition: bodyPos,
                     radiusMetres: max(500.0, body.radiusKm) * 1_000.0,
                     sectorGridX: min(15, max(0, 2 + idx * 2)),
-                    sectorGridY: idx == 0 ? 3 : 1,
+                    sectorGridY: isPrimaryAnchor ? 3 : 1,
                     targetSystem: nil,
                     supportsLocalJump: true
                 )
             )
 
             if let firstMoon = body.moons.first {
+                let bodyRadiusM = max(500.0, body.radiusKm) * 1_000.0
+                let mDir = isPrimaryAnchor ? moonDir : simd_normalize(SIMD3<Double>(cos(Double(idx) + 1.2), 0.18, -sin(Double(idx) + 1.2)))
+                let mDist = max(bodyRadiusM * 4.5, firstMoon.semiMajorAxisKm * 1_000.0)
+                let thisMoonPos = isPrimaryAnchor ? moonWorldPos : (bodyPos + mDir * mDist)
                 sysWPs.append(
                     NavigationWaypoint(
                         id: "wp_moon_\(idx)_\(firstMoon.name.lowercased())",
@@ -315,9 +371,9 @@ final class NavigationWaypointManager: ObservableObject {
                         subtitle: "\(firstMoon.kind.rawValue) Moon • Orbiting \(body.name)",
                         detailText: "Radius: \(Int(firstMoon.radiusKm)) km • Gravity: \(String(format: "%.2f g", firstMoon.surfaceGravityG))",
                         kind: .moon,
-                        worldPosition: moonWorldPos,
+                        worldPosition: thisMoonPos,
                         radiusMetres: max(200.0, firstMoon.radiusKm) * 1_000.0,
-                        sectorGridX: 12,
+                        sectorGridX: min(15, max(0, 2 + idx * 2)),
                         sectorGridY: 3,
                         targetSystem: nil,
                         supportsLocalJump: true
@@ -371,7 +427,7 @@ final class NavigationWaypointManager: ObservableObject {
     func selectWaypoint(_ waypoint: NavigationWaypoint) {
         activeWaypoint = waypoint
         if let targetSys = waypoint.targetSystem {
-            plottedRoute = galaxy.route(from: currentSystem.id, to: targetSys.id, jumpRange: jumpRangeLY) ?? [currentSystem.summary, targetSys]
+            plottedRoute = galaxy.route(from: currentSystem.id, to: targetSys.id, jumpRange: jumpRangeLY) ?? []
         } else {
             plottedRoute = []
         }
@@ -401,6 +457,16 @@ final class NavigationWaypointManager: ObservableObject {
             return String(format: "%.2f km", metres / 1_000.0)
         } else {
             return String(format: "%.0f m", metres)
+    var tone: StarfallTone {
+        switch self {
+        case .station: return .steel
+        case .miningBelt: return .caution
+        case .combatZone: return .alert
+        case .beacon: return .nominal
+        case .planet: return .caution
+        case .moon: return .neutral
+        case .star: return .caution
+        case .jumpTarget: return .steel
         }
     }
 }

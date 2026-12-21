@@ -15,20 +15,29 @@ final class DebugMetrics: ObservableObject {
     @Published var hud = FlightHUDTelemetry()
 
     private var smoothedDelta: Double = 1.0 / 60.0
-    private var timeSinceLastPublish: Double = 0.0
+    private var hudAccumulator: Double = 0.0
+    private var statsAccumulator: Double = 0.0
 
-    func recordFrame(deltaTime: TimeInterval, rootEntity: Entity, latestHUD: FlightHUDTelemetry) {
+    /// Returns true at ~20 Hz so callers can skip expensive telemetry assembly on intermediate frames.
+    func shouldSampleHUD(deltaTime: TimeInterval) -> Bool {
+        let clampedDelta = min(max(deltaTime, 0.001), 0.25)
+        hudAccumulator += clampedDelta
+        guard hudAccumulator >= 0.05 else { return false }
+        hudAccumulator = 0.0
+        return true
+    }
+
+    func recordFrame(deltaTime: TimeInterval, rootEntity: Entity, latestHUD: FlightHUDTelemetry?) {
         let clampedDelta = min(max(deltaTime, 0.001), 0.25)
         smoothedDelta = smoothedDelta * 0.9 + clampedDelta * 0.1
-        timeSinceLastPublish += clampedDelta
+        statsAccumulator += clampedDelta
 
-        // Publish HUD telemetry at ~20 Hz so gauges feel instant without saturating SwiftUI
-        if timeSinceLastPublish >= 0.05 {
+        if let latestHUD {
             hud = latestHUD
         }
 
-        guard timeSinceLastPublish >= 0.20 else { return }
-        timeSinceLastPublish = 0.0
+        guard statsAccumulator >= 0.20 else { return }
+        statsAccumulator = 0.0
 
         let fps = 1.0 / max(smoothedDelta, 0.0001)
         let ms = smoothedDelta * 1000.0
@@ -36,10 +45,12 @@ final class DebugMetrics: ObservableObject {
         frameTimeText = String(format: "%.2f ms", ms)
         isWithinFrameBudget = ms <= 17.5
 
-        let count = Self.countEntities(in: rootEntity)
-        entityCountText = "\(count)"
-        memoryText = Self.readMemoryString()
-        thermalText = Self.thermalStateString(ProcessInfo.processInfo.thermalState)
+        if isExpanded {
+            let count = Self.countEntities(in: rootEntity)
+            entityCountText = "\(count)"
+            memoryText = Self.readMemoryString()
+            thermalText = Self.thermalStateString(ProcessInfo.processInfo.thermalState)
+        }
     }
 
     private static func countEntities(in entity: Entity) -> Int {

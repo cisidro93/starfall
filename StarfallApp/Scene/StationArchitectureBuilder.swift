@@ -49,7 +49,9 @@ enum StationArchitectureBuilder {
 
     // MARK: - Industrial Approach-Corridor Beacon Pylons
 
-    static func makeApproachBuoys(into root: Entity, stationWorldPos: SIMD3<Double>) {
+    @discardableResult
+    static func makeApproachBuoys(into root: Entity, stationWorldPos: SIMD3<Double>) -> [Entity] {
+        var created: [Entity] = []
         let mats = makeStationMaterials()
         let spineMesh = MeshResource.generateBox(size: SIMD3<Float>(0.55, 5.4, 0.55), cornerRadius: 0.08)
         let capMesh = MeshResource.generateBox(size: SIMD3<Float>(1.35, 0.48, 1.35), cornerRadius: 0.12)
@@ -79,8 +81,10 @@ enum StationArchitectureBuilder {
                 pylon.addChild(ModelEntity(mesh: lensMesh, materials: [isPort ? mats.portVermilion : mats.stbdJade]))
                 pylon.addChild(ModelEntity(mesh: pipMesh, materials: [mats.deckLightIce]))
                 root.addChild(pylon)
+                created.append(pylon)
             }
         }
+        return created
     }
 
     // MARK: - Subtle Ice-White / Steel Space Dust Motes

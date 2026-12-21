@@ -3,12 +3,25 @@ import GameController
 import Combine
 import simd
 
+struct ControllerButtonGlyphs: Sendable, Equatable {
+    var confirm: String = "A"
+    var cancel: String = "B"
+    var target: String = "X"
+    var map: String = "Y"
+    var modifier: String = "LB"
+    var camera: String = "RB"
+    var primaryFire: String = "RT"
+    var secondaryFire: String = "LT"
+}
+
 @MainActor
 final class ControllerInputManager: ObservableObject {
-    @Published private(set) var state = InputStateComponent()
+    /// Non-published to avoid 60–120 Hz SwiftUI invalidation of `SpaceSceneView`.
+    private(set) var state = InputStateComponent()
     @Published private(set) var controllerStatusText: String = "No Controller"
     @Published private(set) var isUsingVirtualController: Bool = false
     @Published private(set) var recentLogs: [String] = []
+    @Published private(set) var glyphs = ControllerButtonGlyphs()
     @Published var deadZone: Float = 0.12
     @Published var responseExponent: Float = 2.10
     @Published var modernSteerMode: Bool = true
@@ -16,7 +29,7 @@ final class ControllerInputManager: ObservableObject {
     @Published var touchRightStick: SIMD2<Float> = .zero
     @Published var touchStrafeMode: Bool = false
 
-    private var activeController: GCController?
+    private(set) var activeController: GCController?
     private var connectObserver: NSObjectProtocol?
     private var disconnectObserver: NSObjectProtocol?
 
@@ -81,8 +94,21 @@ final class ControllerInputManager: ObservableObject {
             activeController = physical
             let vendor = physical.vendorName ?? "Game Controller"
             controllerStatusText = "\(vendor)"
+            if let pad = physical.extendedGamepad {
+                glyphs = ControllerButtonGlyphs(
+                    confirm: pad.buttonA.localizedName ?? "A",
+                    cancel: pad.buttonB.localizedName ?? "B",
+                    target: pad.buttonX.localizedName ?? "X",
+                    map: pad.buttonY.localizedName ?? "Y",
+                    modifier: pad.leftShoulder.localizedName ?? "LB",
+                    camera: pad.rightShoulder.localizedName ?? "RB",
+                    primaryFire: pad.rightTrigger.localizedName ?? "RT",
+                    secondaryFire: pad.leftTrigger.localizedName ?? "LT"
+                )
+            }
         } else {
             activeController = nil
+            glyphs = ControllerButtonGlyphs()
             controllerStatusText = isUsingVirtualController ? "Holo Touch Flight Sticks" : "Connect Pad (or tap Touch Pad)"
         }
     }
@@ -101,19 +127,33 @@ final class ControllerInputManager: ObservableObject {
     }
 
     func setThrottle(_ value: Float) {
-        state.throttle = min(1.0, max(0.0, value))
+        state.throttle = min(1.0, max(-1.0, value))
         let pct = Int((state.throttle * 100.0).rounded())
         appendLog("[HUD] Throttle set to \(pct)%")
     }
 
     func toggleFlightAssist() {
         state.flightAssistEnabled.toggle()
+        CockpitAudioManager.shared.playAvionicsToggle(enabled: state.flightAssistEnabled)
         appendLog("[HUD] Flight Assist: \(state.flightAssistEnabled ? "ON" : "OFF")")
     }
 
     func toggleAutoTrack() {
         state.autoTrackEnabled.toggle()
+        CockpitAudioManager.shared.playAvionicsToggle(enabled: state.autoTrackEnabled)
         appendLog("[HUD] Target Auto-Track: \(state.autoTrackEnabled ? "ON" : "OFF")")
+    }
+
+    func deployHardpointsIfNeeded() {
+        guard !state.hardpointsDeployed else { return }
+        state.hardpointsDeployed = true
+        CockpitAudioManager.shared.playAvionicsToggle(enabled: true)
+        appendLog("[AUTO] Hardpoints DEPLOYED")
+    }
+
+    func clearTouchFiring() {
+        touchPrimaryFireHeld = false
+        touchSecondaryFireHeld = false
     }
 
     func requestBoost() {
@@ -130,6 +170,9 @@ final class ControllerInputManager: ObservableObject {
         next.targetAheadTriggered = false
         next.nextSubsystemTriggered = false
         next.galaxyMapTriggered = false
+        next.cycleWaypointTriggered = false
+        next.quickDriveOrDockTriggered = false
+        next.tractorScoopTriggered = false
         next.pipSYS = false
         next.pipENG = false
         next.pipWEP = false
@@ -137,12 +180,13 @@ final class ControllerInputManager: ObservableObject {
         next.panelNavigation = nil
         next.pauseTriggered = false
         next.cameraToggleTriggered = false
+        next.manualThrottleInput = 0.0
 
         guard let pad = activeController?.extendedGamepad else {
-            let lx = InputStateComponent.applyStickCurve(touchLeftStick.x, deadZone: deadZone, exponent: responseExponent)
-            let ly = InputStateComponent.applyStickCurve(touchLeftStick.y, deadZone: deadZone, exponent: responseExponent)
-            let rx = InputStateComponent.applyStickCurve(touchRightStick.x, deadZone: deadZone, exponent: responseExponent)
-            let ry = InputStateComponent.applyStickCurve(touchRightStick.y, deadZone: deadZone, exponent: responseExponent)
+            let lVec = InputStateComponent.applyRadialStickCurve(touchLeftStick, deadZone: deadZone, exponent: responseExponent)
+            let rVec = InputStateComponent.applyRadialStickCurve(touchRightStick, deadZone: deadZone, exponent: responseExponent)
+            let lx = lVec.x; let ly = lVec.y
+            let rx = rVec.x; let ry = rVec.y
 
             next.pitch = ly
             next.yaw = lx
@@ -151,11 +195,13 @@ final class ControllerInputManager: ObservableObject {
                 next.lateralThrust = rx
                 next.verticalThrust = ry
             } else {
-                next.roll = abs(rx) > 0.05 ? rx : (lx * 0.28)
+                next.roll = rx != 0.0 ? rx : (lx * 0.28)
                 next.lateralThrust = 0.0
                 next.verticalThrust = 0.0
-                if abs(ry) > 0.08 {
-                    next.throttle = min(1.0, max(0.0, next.throttle + ry * dt * 0.75))
+                next.manualThrottleInput = ry
+                if ry != 0.0 {
+                    let updated = min(1.0, max(-1.0, next.throttle + ry * dt * 0.85))
+                    next.throttle = (abs(updated) < 0.03 && abs(ry) < 0.35) ? 0.0 : updated
                 }
             }
             next.lookYaw = 0.0
@@ -184,20 +230,20 @@ final class ControllerInputManager: ObservableObject {
         }
         prevRB = rbPressed
 
-        let rawLX = min(1.0, max(-1.0, pad.leftThumbstick.xAxis.value + touchLeftStick.x))
-        let rawLY = min(1.0, max(-1.0, pad.leftThumbstick.yAxis.value + touchLeftStick.y))
-        let rawRX = min(1.0, max(-1.0, pad.rightThumbstick.xAxis.value + touchRightStick.x))
-        let rawRY = min(1.0, max(-1.0, pad.rightThumbstick.yAxis.value + touchRightStick.y))
-
-        let lx = InputStateComponent.applyStickCurve(rawLX, deadZone: deadZone, exponent: responseExponent)
-        let ly = InputStateComponent.applyStickCurve(rawLY, deadZone: deadZone, exponent: responseExponent)
-        let rx = InputStateComponent.applyStickCurve(rawRX, deadZone: deadZone, exponent: responseExponent)
-        let ry = InputStateComponent.applyStickCurve(rawRY, deadZone: deadZone, exponent: responseExponent)
+        let rawL = SIMD2<Float>(
+            min(1.0, max(-1.0, pad.leftThumbstick.xAxis.value + touchLeftStick.x)),
+            min(1.0, max(-1.0, pad.leftThumbstick.yAxis.value + touchLeftStick.y))
+        )
+        let rawR = SIMD2<Float>(
+            min(1.0, max(-1.0, pad.rightThumbstick.xAxis.value + touchRightStick.x)),
+            min(1.0, max(-1.0, pad.rightThumbstick.yAxis.value + touchRightStick.y))
+        )
+        let lVec = InputStateComponent.applyRadialStickCurve(rawL, deadZone: deadZone, exponent: responseExponent)
+        let rVec = InputStateComponent.applyRadialStickCurve(rawR, deadZone: deadZone, exponent: responseExponent)
+        let lx = lVec.x; let ly = lVec.y
+        let rx = rVec.x; let ry = rVec.y
 
         if lbHeld {
-            // Hold LB modifier layer:
-            // Left stick -> Lateral + vertical 6DOF thrusters
-            // Right stick -> Look around cockpit
             next.pitch = 0.0
             next.roll = 0.0
             next.yaw = 0.0
@@ -206,24 +252,20 @@ final class ControllerInputManager: ObservableObject {
             next.lookYaw = rx
             next.lookPitch = ry
         } else if modernSteerMode {
-            // Modern Steer Mode (Default):
-            // Left Stick = Pitch (Y) + Yaw/Steer Nose (X) with gentle coordinated bank
-            // Right Stick = Throttle Up/Down (Y) + Roll (X)
             next.pitch = ly
             next.yaw = lx
-            next.roll = abs(rx) > 0.05 ? rx : (lx * 0.28)
+            next.roll = rx != 0.0 ? rx : (lx * 0.28)
             next.lateralThrust = 0.0
             next.verticalThrust = 0.0
             next.lookYaw = 0.0
             next.lookPitch = 0.0
+            next.manualThrottleInput = ry
 
-            if abs(ry) > 0.08 {
-                next.throttle = min(1.0, max(0.0, next.throttle + ry * dt * 0.75))
+            if ry != 0.0 {
+                let updated = min(1.0, max(-1.0, next.throttle + ry * dt * 0.85))
+                next.throttle = (abs(updated) < 0.03 && abs(ry) < 0.35) ? 0.0 : updated
             }
         } else {
-            // Classic Sim Mode:
-            // Left Stick = Pitch (Y) + Roll (X)
-            // Right Stick = Yaw (X) + Vertical Thrust (Y)
             next.pitch = ly
             next.roll = lx
             next.yaw = rx
@@ -244,7 +286,7 @@ final class ControllerInputManager: ObservableObject {
             next.secondaryFireHeld = false
             next.throttleDelta = rtVal - ltVal
             if abs(next.throttleDelta) > 0.05 {
-                next.throttle = min(1.0, max(0.0, next.throttle + next.throttleDelta * dt * 0.75))
+                next.throttle = min(1.0, max(-1.0, next.throttle + next.throttleDelta * dt * 0.85))
             }
         } else {
             next.throttleDelta = 0.0
@@ -266,9 +308,10 @@ final class ControllerInputManager: ObservableObject {
         // Face buttons (A, B, X, Y)
         let aPressed = pad.buttonA.isPressed
         if aPressed && !prevA {
-            let glyph = pad.buttonA.localizedName ?? "A"
+            let glyph = glyphs.confirm
             if lbHeld {
                 next.hardpointsDeployed.toggle()
+                CockpitAudioManager.shared.playAvionicsToggle(enabled: next.hardpointsDeployed)
                 appendLog("[LB + \(glyph)] Hardpoints: \(next.hardpointsDeployed ? "DEPLOYED" : "RETRACTED")")
             } else {
                 next.boostTriggered = true
@@ -279,12 +322,14 @@ final class ControllerInputManager: ObservableObject {
 
         let bPressed = pad.buttonB.isPressed
         if bPressed && !prevB {
-            let glyph = pad.buttonB.localizedName ?? "B"
+            let glyph = glyphs.cancel
             if lbHeld {
                 next.landingGearDeployed.toggle()
+                CockpitAudioManager.shared.playAvionicsToggle(enabled: next.landingGearDeployed)
                 appendLog("[LB + \(glyph)] Landing Gear: \(next.landingGearDeployed ? "DOWN" : "UP")")
             } else {
                 next.flightAssistEnabled.toggle()
+                CockpitAudioManager.shared.playAvionicsToggle(enabled: next.flightAssistEnabled)
                 appendLog("[\(glyph)] Flight Assist: \(next.flightAssistEnabled ? "ON" : "OFF")")
             }
         }
@@ -292,7 +337,7 @@ final class ControllerInputManager: ObservableObject {
 
         let xPressed = pad.buttonX.isPressed
         if xPressed && !prevX {
-            let glyph = pad.buttonX.localizedName ?? "X"
+            let glyph = glyphs.target
             if lbHeld {
                 next.nextSubsystemTriggered = true
                 appendLog("[LB + \(glyph)] Next Subsystem")
@@ -305,9 +350,10 @@ final class ControllerInputManager: ObservableObject {
 
         let yPressed = pad.buttonY.isPressed
         if yPressed && !prevY {
-            let glyph = pad.buttonY.localizedName ?? "Y"
+            let glyph = glyphs.map
             if lbHeld {
                 next.cargoScoopDeployed.toggle()
+                CockpitAudioManager.shared.playAvionicsToggle(enabled: next.cargoScoopDeployed)
                 appendLog("[LB + \(glyph)] Cargo Scoop: \(next.cargoScoopDeployed ? "OPEN" : "CLOSED")")
             } else {
                 next.galaxyMapTriggered = true
@@ -316,11 +362,13 @@ final class ControllerInputManager: ObservableObject {
         }
         prevY = yPressed
 
-        // D-pad: Power pips (Default) vs Cockpit panel navigation (Hold LB)
+        // D-pad: Power pips (Default) vs Flight Nav / Drive / Scoop actions (Hold LB)
         let dUp = pad.dpad.up.isPressed
         if dUp && !prevDpadUp {
             if lbHeld {
                 next.panelNavigation = .up
+                next.quickDriveOrDockTriggered = true
+                appendLog("[LB + D-Up] Engage Cruise / Dock")
             } else {
                 next.pipENG = true
                 appendLog("[D-Up] +1 Pip ENG")
@@ -332,6 +380,8 @@ final class ControllerInputManager: ObservableObject {
         if dDown && !prevDpadDown {
             if lbHeld {
                 next.panelNavigation = .down
+                next.tractorScoopTriggered = true
+                appendLog("[LB + D-Down] Tractor Scoop")
             } else {
                 next.pipReset = true
                 appendLog("[D-Down] Reset Pips (2/2/2)")
@@ -343,6 +393,8 @@ final class ControllerInputManager: ObservableObject {
         if dLeft && !prevDpadLeft {
             if lbHeld {
                 next.panelNavigation = .left
+                next.cycleWaypointTriggered = true
+                appendLog("[LB + D-Left] Next Waypoint")
             } else {
                 next.pipSYS = true
                 appendLog("[D-Left] +1 Pip SYS")
@@ -354,6 +406,8 @@ final class ControllerInputManager: ObservableObject {
         if dRight && !prevDpadRight {
             if lbHeld {
                 next.panelNavigation = .right
+                next.cycleWaypointTriggered = true
+                appendLog("[LB + D-Right] Next Waypoint")
             } else {
                 next.pipWEP = true
                 appendLog("[D-Right] +1 Pip WEP")
@@ -370,6 +424,7 @@ final class ControllerInputManager: ObservableObject {
         let optionsPressed = pad.buttonOptions?.isPressed ?? false
         if optionsPressed && !prevOptions {
             next.autoTrackEnabled.toggle()
+            CockpitAudioManager.shared.playAvionicsToggle(enabled: next.autoTrackEnabled)
             appendLog("[Options] Auto-Track: \(next.autoTrackEnabled ? "ON" : "OFF")")
         }
         prevOptions = optionsPressed

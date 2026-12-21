@@ -26,22 +26,26 @@ enum SolSceneBuilder {
     struct BuiltSolEnvironment {
         let stationEntity: Entity
         let rotatingWheelEntity: Entity
+        let approachBuoyEntities: [Entity]
+        let sunEntity: Entity
         let sunCoreEntity: ModelEntity
         let sunInnerGlowEntity: ModelEntity
         let sunOuterGlowEntity: ModelEntity
         let sunLightEntity: Entity
+        let primaryPlanetEntity: Entity
         let primaryPlanetModelEntity: ModelEntity
         let primaryPlanetAtmoEntity: ModelEntity
         let primaryPlanetRingEntity: ModelEntity
+        let moonEntity: Entity
         let planetaryEntities: [Entity]
         let dustParticles: [Entity]
         let dustOffsets: [SIMD3<Float>]
         var stationName: String
         let stationWorldPosition: SIMD3<Double>
-        let earthWorldPosition: SIMD3<Double>
-        let earthRadiusMetres: Double
-        let moonWorldPosition: SIMD3<Double>
-        let sunWorldPosition: SIMD3<Double>
+        var earthWorldPosition: SIMD3<Double>
+        var earthRadiusMetres: Double
+        var moonWorldPosition: SIMD3<Double>
+        var sunWorldPosition: SIMD3<Double>
     }
 
     static func buildSolEnvironment(into root: Entity) -> BuiltSolEnvironment {
@@ -130,7 +134,7 @@ enum SolSceneBuilder {
         root.addChild(stationEntity)
 
         // 4. Build framed industrial approach-corridor beacon pylons leading to the docking aperture
-        StationArchitectureBuilder.makeApproachBuoys(into: root, stationWorldPos: stationWorldPos)
+        let approachBuoys = StationArchitectureBuilder.makeApproachBuoys(into: root, stationWorldPos: stationWorldPos)
 
         // 5. Build subtle ice-white/steel space-dust speed reference motes around player
         let (dustEntities, dustOffsets) = StationArchitectureBuilder.makeSpaceDustPool(
@@ -142,13 +146,17 @@ enum SolSceneBuilder {
         return BuiltSolEnvironment(
             stationEntity: stationEntity,
             rotatingWheelEntity: rotatingWheel,
+            approachBuoyEntities: approachBuoys,
+            sunEntity: sunEntity,
             sunCoreEntity: sunCore,
             sunInnerGlowEntity: sunInner,
             sunOuterGlowEntity: sunOuter,
             sunLightEntity: sunLightEntity,
+            primaryPlanetEntity: earthEntity,
             primaryPlanetModelEntity: earthGlobe,
             primaryPlanetAtmoEntity: earthAtmo,
             primaryPlanetRingEntity: earthRing,
+            moonEntity: moonEntity,
             planetaryEntities: planetaryEntities,
             dustParticles: dustEntities,
             dustOffsets: dustOffsets,
@@ -162,11 +170,61 @@ enum SolSceneBuilder {
     }
 
     /// Dynamically re-themes the 3D star photosphere/corona, hard space lighting, primary planet,
-    /// cloud deck, atmosphere, and annular ring system when jumping to a new star system.
+    /// cloud deck, atmosphere, moon visibility, station presence, and planetary radii on jump.
     static func applySystemVisuals(to env: inout BuiltSolEnvironment, system: StarSystem) {
         let star = system.stars.first!
-        let stnName = system.settlement?.stations.first?.name ?? "\(system.name) Gateway"
+        let hasSettlement = system.settlement != nil
+        let stnName = system.settlement?.stations.first?.name ?? "Uncharted Sector"
         env.stationName = stnName
+        env.stationEntity.isEnabled = hasSettlement
+        for buoy in env.approachBuoyEntities {
+            buoy.isEnabled = hasSettlement
+        }
+
+        let primaryPlanet = (system.name == "Sol")
+            ? system.bodies.first(where: { $0.name == "Earth" })
+            : system.bodies.first
+        let planetRadiusM = max(1_200.0, primaryPlanet?.radiusKm ?? 6_371.0) * 1_000.0
+        let planetDir = simd_normalize(SIMD3<Double>(-0.48, -0.16, -0.86))
+        let planetWorldPos = planetDir * (planetRadiusM + 9_100_000.0)
+        let sunDir = simd_normalize(SIMD3<Double>(0.74, 0.32, -0.59))
+        let sunRadiusM = max(0.15, star.radiusSolar) * 696_340_000.0
+        let sunDistM = max(0.18, primaryPlanet?.semiMajorAxisAU ?? 1.0) * 149_597_870_700.0
+        let sunWorldPos = sunDir * sunDistM
+
+        env.earthWorldPosition = planetWorldPos
+        env.earthRadiusMetres = planetRadiusM
+        env.sunWorldPosition = sunWorldPos
+
+        env.sunEntity.components.set(PlanetaryBodyComponent(
+            bodyName: star.name,
+            worldPosition: sunWorldPos,
+            trueRadiusMetres: sunRadiusM,
+            proxyDistanceMetres: 3_600.0
+        ))
+        env.primaryPlanetEntity.components.set(PlanetaryBodyComponent(
+            bodyName: primaryPlanet?.name ?? system.name,
+            worldPosition: planetWorldPos,
+            trueRadiusMetres: planetRadiusM,
+            proxyDistanceMetres: 2_200.0
+        ))
+
+        if let firstMoon = primaryPlanet?.moons.first {
+            let moonRadiusM = max(200.0, firstMoon.radiusKm) * 1_000.0
+            let moonDir = simd_normalize(SIMD3<Double>(0.52, 0.22, -0.82))
+            let moonDistM = max(planetRadiusM * 4.5, firstMoon.semiMajorAxisKm * 1_000.0)
+            let moonWorldPos = planetWorldPos + moonDir * moonDistM
+            env.moonWorldPosition = moonWorldPos
+            env.moonEntity.isEnabled = true
+            env.moonEntity.components.set(PlanetaryBodyComponent(
+                bodyName: firstMoon.name,
+                worldPosition: moonWorldPos,
+                trueRadiusMetres: moonRadiusM,
+                proxyDistanceMetres: 2_900.0
+            ))
+        } else {
+            env.moonEntity.isEnabled = false
+        }
 
         PlanetaryGraphicsBuilder.applyStarVisuals(to: env, stellarClass: star.stellarClass)
         PlanetaryGraphicsBuilder.applyPrimaryPlanetVisuals(to: env, system: system)
