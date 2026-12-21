@@ -374,7 +374,7 @@ final class CombatSystemManager {
 
         for (idx, cfg) in configs.enumerated() {
             let pos = beltCenter + cfg.3
-            let entity = CombatEntityBuilder.makeAsteroidEntity(name: cfg.0, radius: cfg.4, veinColor: cfg.5)
+            let entity = CombatEntityBuilder.makeAsteroidEntity(name: cfg.0, radius: cfg.4, veinColor: cfg.5, commodityID: cfg.1)
             entity.components.set(WorldPositionComponent(pos))
             root.addChild(entity)
 

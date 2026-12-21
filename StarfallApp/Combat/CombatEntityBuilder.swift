@@ -13,6 +13,25 @@ enum CombatEntityBuilder {
         root.name = name
         root.scale = SIMD3<Float>(repeating: isBoss ? 3.1 : 2.2)
 
+        let shieldMesh = MeshResource.generateSphere(radius: 4.8)
+        var shieldMat = UnlitMaterial(color: UIColor(red: 0.15, green: 0.85, blue: 1.0, alpha: 1.0))
+        shieldMat.blending = .transparent(opacity: .init(floatLiteral: 0.38))
+        let shieldSphere = ModelEntity(mesh: shieldMesh, materials: [shieldMat])
+        shieldSphere.isEnabled = false
+        root.addChild(shieldSphere)
+
+        let expMesh = MeshResource.generateSphere(radius: 2.0)
+        var expMat = UnlitMaterial(color: UIColor(red: 1.0, green: 0.55, blue: 0.12, alpha: 1.0))
+        expMat.blending = .transparent(opacity: .init(floatLiteral: 0.78))
+        let expSphere = ModelEntity(mesh: expMesh, materials: [expMat])
+        expSphere.isEnabled = false
+        root.addChild(expSphere)
+
+        if let droneModel = StarfallAssetLoader.clone(named: isBoss ? "drone_dread" : "drone_raider") {
+            root.addChild(droneModel)
+            return (root, shieldSphere, expSphere)
+        }
+
         var armorMat = SimpleMaterial()
         let baseDroneTint = isBoss
             ? UIColor(red: 0.56, green: 0.24, blue: 0.28, alpha: 1.0)
@@ -54,20 +73,6 @@ enum CombatEntityBuilder {
         thrusterGlow.position = SIMD3<Float>(0, 0.0, 2.7)
         root.addChild(thrusterGlow)
 
-        let shieldMesh = MeshResource.generateSphere(radius: 4.8)
-        var shieldMat = UnlitMaterial(color: UIColor(red: 0.15, green: 0.85, blue: 1.0, alpha: 1.0))
-        shieldMat.blending = .transparent(opacity: .init(floatLiteral: 0.38))
-        let shieldSphere = ModelEntity(mesh: shieldMesh, materials: [shieldMat])
-        shieldSphere.isEnabled = false
-        root.addChild(shieldSphere)
-
-        let expMesh = MeshResource.generateSphere(radius: 2.0)
-        var expMat = UnlitMaterial(color: UIColor(red: 1.0, green: 0.55, blue: 0.12, alpha: 1.0))
-        expMat.blending = .transparent(opacity: .init(floatLiteral: 0.78))
-        let expSphere = ModelEntity(mesh: expMesh, materials: [expMat])
-        expSphere.isEnabled = false
-        root.addChild(expSphere)
-
         return (root, shieldSphere, expSphere)
     }
 
@@ -75,6 +80,25 @@ enum CombatEntityBuilder {
         let root = Entity()
         root.name = name
         root.scale = SIMD3<Float>(repeating: scale)
+
+        let upperName = name.uppercased()
+        let friendlyAsset: String
+        let childScale: Float
+        if upperName.contains("BARGE") {
+            friendlyAsset = "ship_atlas"
+            childScale = 0.85
+        } else if upperName.contains("AUTH") {
+            friendlyAsset = "ship_viper"
+            childScale = 0.90
+        } else {
+            friendlyAsset = "freighter_hauler"
+            childScale = 0.58
+        }
+        if let shipModel = StarfallAssetLoader.clone(named: friendlyAsset) {
+            shipModel.scale = SIMD3<Float>(repeating: childScale)
+            root.addChild(shipModel)
+            return root
+        }
 
         var hullMat = SimpleMaterial()
         if let hullTex = SolSceneBuilder.loadAssetTexture("tex_ship_hull_plating") {
@@ -110,9 +134,23 @@ enum CombatEntityBuilder {
         return root
     }
 
-    static func makeAsteroidEntity(name: String, radius: Float, veinColor: UIColor) -> Entity {
+    static func makeAsteroidEntity(name: String, radius: Float, veinColor: UIColor, commodityID: String = "") -> Entity {
         let root = Entity()
         root.name = name
+
+        let astAsset: String
+        if commodityID == "painite_ore" || name.uppercased().contains("CRYSTAL") {
+            astAsset = "asteroid_crystal"
+        } else if commodityID == "void_opals" || name.uppercased().contains("OPAL") || name.uppercased().contains("MOTHERLODE") {
+            astAsset = "asteroid_opal"
+        } else {
+            astAsset = "asteroid_titanium"
+        }
+        if let rockModel = StarfallAssetLoader.clone(named: astAsset) {
+            rockModel.scale = SIMD3<Float>(repeating: radius)
+            root.addChild(rockModel)
+            return root
+        }
 
         var rockMat = SimpleMaterial()
         if let rockTex = SolSceneBuilder.loadAssetTexture("tex_moon_cratered") {
@@ -156,6 +194,11 @@ enum CombatEntityBuilder {
         let root = Entity()
         root.name = name
 
+        if let canModel = StarfallAssetLoader.clone(named: "loot_canister") {
+            root.addChild(canModel)
+            return root
+        }
+
         let coreGlow = UnlitMaterial(color: UIColor(red: 0.20, green: 1.00, blue: 0.78, alpha: 1.0))
         let frameMat = SimpleMaterial(
             color: UIColor(red: 0.92, green: 0.72, blue: 0.22, alpha: 1.0),
@@ -178,6 +221,11 @@ enum CombatEntityBuilder {
         let hulkRoot = Entity()
         hulkRoot.name = "ForsakenRelayHulk"
         hulkRoot.components.set(WorldPositionComponent(worldPosition))
+
+        if let relayModel = StarfallAssetLoader.clone(named: "derelict_relay") {
+            hulkRoot.addChild(relayModel)
+            return hulkRoot
+        }
 
         let rustedHull = SimpleMaterial(
             color: UIColor(red: 0.30, green: 0.25, blue: 0.22, alpha: 1.0),
@@ -219,6 +267,11 @@ enum CombatEntityBuilder {
         let root = Entity()
         root.name = "EarthOrbitalNavBeacon"
         root.components.set(WorldPositionComponent(worldPosition))
+
+        if let beaconModel = StarfallAssetLoader.clone(named: "nav_beacon") {
+            root.addChild(beaconModel)
+            return root
+        }
 
         let goldMat = SimpleMaterial(
             color: UIColor(red: 0.90, green: 0.68, blue: 0.25, alpha: 1.0),

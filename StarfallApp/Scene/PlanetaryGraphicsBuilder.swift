@@ -146,6 +146,14 @@ enum PlanetaryGraphicsBuilder {
         ringEntity.isEnabled = false
         container.addChild(ringEntity)
 
+        let blenderRoot = Entity()
+        blenderRoot.name = "BlenderPlanetRoot"
+        container.addChild(blenderRoot)
+        if let terranModel = StarfallAssetLoader.clone(named: "planet_terran") {
+            blenderRoot.addChild(terranModel)
+            globe.isEnabled = false
+        }
+
         return (container, globe, atmo, ringEntity)
     }
 
@@ -218,9 +226,46 @@ enum PlanetaryGraphicsBuilder {
             outerLimb.model?.materials = [makeTransparentUnlit(color: atmoColor, opacity: 0.055)]
         }
 
-        env.primaryPlanetRingEntity.isEnabled = showRings
-        if showRings {
-            env.primaryPlanetRingEntity.model?.materials = [makePlanetaryRingMaterial(tint: ringTint)]
+        let desiredUSDZ: String
+        let disableProceduralRings: Bool
+
+        if system.name == "Sol" {
+            desiredUSDZ = "planet_terran"
+            disableProceduralRings = false
+        } else {
+            switch Int(system.id.rawValue % 5) {
+            case 0, 2:
+                desiredUSDZ = "planet_gas_ringed"
+                disableProceduralRings = true
+            case 1:
+                desiredUSDZ = "planet_volcanic"
+                disableProceduralRings = true
+            default:
+                desiredUSDZ = "planet_terran"
+                disableProceduralRings = false
+            }
+        }
+
+        if let container = env.primaryPlanetModelEntity.parent,
+           let blenderRoot = container.findEntity(named: "BlenderPlanetRoot"),
+           let planetModel = StarfallAssetLoader.clone(named: desiredUSDZ) {
+            blenderRoot.children.removeAll()
+            blenderRoot.addChild(planetModel)
+            env.primaryPlanetModelEntity.isEnabled = false
+            if disableProceduralRings {
+                env.primaryPlanetRingEntity.isEnabled = false
+            } else {
+                env.primaryPlanetRingEntity.isEnabled = showRings
+                if showRings {
+                    env.primaryPlanetRingEntity.model?.materials = [makePlanetaryRingMaterial(tint: ringTint)]
+                }
+            }
+        } else {
+            env.primaryPlanetModelEntity.isEnabled = true
+            env.primaryPlanetRingEntity.isEnabled = showRings
+            if showRings {
+                env.primaryPlanetRingEntity.model?.materials = [makePlanetaryRingMaterial(tint: ringTint)]
+            }
         }
     }
 
@@ -230,6 +275,12 @@ enum PlanetaryGraphicsBuilder {
         let container = Entity()
         container.name = "PlanetProxy_Moon"
         container.components.set(PlanetaryBodyComponent(bodyName: "Moon", worldPosition: worldPosition, trueRadiusMetres: trueRadiusMetres, proxyDistanceMetres: 2_900.0))
+
+        if let moonUSDZ = StarfallAssetLoader.clone(named: "planet_moon") {
+            moonUSDZ.name = "CrateredMoonUSDZ"
+            container.addChild(moonUSDZ)
+            return container
+        }
 
         var moonMat = PhysicallyBasedMaterial()
         if let moonTex = SolSceneBuilder.loadAssetTexture("tex_moon_cratered") {

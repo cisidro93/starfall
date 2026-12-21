@@ -33,6 +33,11 @@ enum StationArchitectureBuilder {
         rotatingWheel.name = "RotatingHabitatWheel"
         stationRoot.addChild(rotatingWheel)
 
+        if let stationModel = StarfallAssetLoader.clone(named: "station_gagarin") {
+            rotatingWheel.addChild(stationModel)
+            return (stationRoot, rotatingWheel)
+        }
+
         let mats = makeStationMaterials()
         buildCentralCoreAndSpine(into: rotatingWheel, mats: mats)
         buildDockingApertureBay(into: rotatingWheel, mats: mats)

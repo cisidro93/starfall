@@ -27,6 +27,12 @@ enum CockpitInteriorBuilder {
         let interior = Entity()
         interior.name = "CockpitInteriorFrame"
 
+        if let canopyModel = StarfallAssetLoader.clone(named: "cockpit_canopy") {
+            interior.addChild(canopyModel)
+            attachBounceLight(to: interior)
+            return interior
+        }
+
         let profile = profileForHull(hullID)
         let mats = makeCockpitMaterials(profile: profile)
 

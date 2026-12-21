@@ -18,6 +18,16 @@ enum ShipHullMeshes {
         exterior.name = "ShipExterior"
 
         let style = HullMeshPrimitives.styleForHull(hullID)
+
+        if let usdzInfo = usdzSpecForHull(hullID),
+           let heroModel = StarfallAssetLoader.clone(named: usdzInfo.assetName) {
+            exterior.addChild(heroModel)
+            let (leftPlume, rightPlume) = HullMeshPrimitives.attachEnginePlumes(
+                anchor: usdzInfo.engineAnchor, style: style, to: exterior
+            )
+            return BuiltExterior(root: exterior, leftPlume: leftPlume, rightPlume: rightPlume)
+        }
+
         let mats = HullMeshPrimitives.makeMaterials(for: style)
 
         var armor = HullMeshAccumulator(name: "Armor_\(hullID)")
@@ -64,6 +74,21 @@ enum ShipHullMeshes {
         )
 
         return BuiltExterior(root: exterior, leftPlume: leftPlume, rightPlume: rightPlume)
+    }
+
+    private static func usdzSpecForHull(_ hullID: String) -> (assetName: String, engineAnchor: SIMD3<Float>)? {
+        switch hullID {
+        case "sf2a_viper":
+            return ("ship_viper", SIMD3<Float>(0.74, 0.00, 3.04))
+        case "sf4c_cobra":
+            return ("ship_cobra", SIMD3<Float>(1.12, 0.00, 3.00))
+        case "sf7t_atlas":
+            return ("ship_atlas", SIMD3<Float>(1.48, -0.04, 3.46))
+        case "sf9x_astrolabe":
+            return ("ship_astrolabe", SIMD3<Float>(1.24, 0.02, 3.66))
+        default:
+            return ("ship_kestrel", SIMD3<Float>(0.86, -0.02, 2.86))
+        }
     }
 
     // MARK: - 1. SF-1V Kestrel (Light Multi-Role Scout)
