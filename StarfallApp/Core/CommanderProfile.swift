@@ -470,23 +470,23 @@ final class CommanderProfile: ObservableObject {
         guard amount > 0 else { return 0 }
         data.credits += amount
         data.unclaimedBountiesCR = 0
-        CockpitAudioManager.shared.playTractorScoop()
         postBanner("AUTHORITY CONTACT: REDEEMED +\(amount) CR IN BOUNTIES")
         saveToDisk()
         return amount
     }
 
-    func claimCompletedMission(_ missionID: String) {
-        guard let idx = data.activeMissions.firstIndex(where: { $0.id == missionID && $0.isCompleted }) else { return }
+    @discardableResult
+    func claimCompletedMission(_ missionID: String) -> Bool {
+        guard let idx = data.activeMissions.firstIndex(where: { $0.id == missionID && $0.isCompleted }) else { return false }
         let reward = data.activeMissions[idx].rewardCR
         data.credits += reward
         data.activeMissions.remove(at: idx)
         if data.activeMissions.count < 3 {
             seedStarterMissions()
         }
-        CockpitAudioManager.shared.playTractorScoop()
         postBanner("MISSION COMPLETE • CREDITED +\(reward) CR")
         saveToDisk()
+        return true
     }
 
     func marketListings(for economy: Economy, stationSeed: Int) -> [StationMarketListing] {
@@ -519,24 +519,27 @@ final class CommanderProfile: ObservableObject {
         }
     }
 
-    func buyCommodity(_ listing: StationMarketListing) {
+    @discardableResult
+    func buyCommodity(_ listing: StationMarketListing) -> Bool {
         guard cargoUsedTons < data.cargoCapacity else {
             postBanner("CARGO HOLD FULL (\(data.cargoCapacity) T)")
-            return
+            return false
         }
         guard data.credits >= listing.buyPriceCR else {
             postBanner("INSUFFICIENT CREDITS")
-            return
+            return false
         }
         data.credits -= listing.buyPriceCR
         data.cargoHold[listing.id, default: 0] += 1
         postBanner("PURCHASED 1T \(listing.commodity.name.uppercased()) (-\(listing.buyPriceCR) CR)")
         saveToDisk()
+        return true
     }
 
-    func sellCommodity(_ listing: StationMarketListing) {
+    @discardableResult
+    func sellCommodity(_ listing: StationMarketListing) -> Bool {
         let held = data.cargoHold[listing.id, default: 0]
-        guard held > 0 else { return }
+        guard held > 0 else { return false }
         data.cargoHold[listing.id] = held - 1
         if data.cargoHold[listing.id] == 0 {
             data.cargoHold.removeValue(forKey: listing.id)
@@ -544,36 +547,37 @@ final class CommanderProfile: ObservableObject {
         data.credits += listing.sellPriceCR
         let profit = max(0, listing.sellPriceCR - listing.commodity.basePriceCR)
         data.tradeProfitCR += max(450, profit)
-        CockpitAudioManager.shared.playTractorScoop()
         postBanner("SOLD 1T \(listing.commodity.name.uppercased()) (+\(listing.sellPriceCR) CR)")
         saveToDisk()
+        return true
     }
 
-    func upgradeModule(kind: String, costCR: Int) {
+    @discardableResult
+    func upgradeModule(kind: String, costCR: Int) -> Bool {
         guard data.credits >= costCR else {
             postBanner("INSUFFICIENT CREDITS FOR OUTFITTING")
-            return
+            return false
         }
         switch kind {
         case "FSD":
-            guard data.fsdGrade < 4 else { return }
+            guard data.fsdGrade < 4 else { return false }
             data.fsdGrade += 1
         case "SHIELD":
-            guard data.shieldGrade < 4 else { return }
+            guard data.shieldGrade < 4 else { return false }
             data.shieldGrade += 1
         case "THRUSTER":
-            guard data.thrusterGrade < 4 else { return }
+            guard data.thrusterGrade < 4 else { return false }
             data.thrusterGrade += 1
         case "WEAPON":
-            guard data.weaponGrade < 4 else { return }
+            guard data.weaponGrade < 4 else { return false }
             data.weaponGrade += 1
         default:
-            return
+            return false
         }
         data.credits -= costCR
-        CockpitAudioManager.shared.playTractorScoop()
         postBanner("OUTFITTING INSTALLED: \(kind) UPGRADED TO CLASS \(gradeLetter(for: kind))")
         saveToDisk()
+        return true
     }
 
     private func gradeLetter(for kind: String) -> String {

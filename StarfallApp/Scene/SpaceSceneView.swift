@@ -300,7 +300,8 @@ final class SceneController: ObservableObject {
                 throttle: 0.0,
                 isBoosting: false,
                 isDocked: true,
-                isHyperspace: false
+                isHyperspace: false,
+                hullID: commander.activeHull.id
             )
             return buildHUDTelemetry(input: input, navManager: navManager, commander: commander)
         }
@@ -415,12 +416,20 @@ final class SceneController: ObservableObject {
         syncSceneTransforms(dt: fdt)
 
         let speedFraction = min(1.0, max(0.0, flight.speed / max(1.0, flight.spec.maxSpeed)))
+        let inCombat = combat.drones.contains { drone in
+            guard drone.isAlive else { return false }
+            return simd_length(drone.worldPosition - playerWorldPos.position) < 620.0
+        }
         CockpitAudioManager.shared.updateFlightAudio(
             speedFraction: speedFraction,
             throttle: max(0.0, min(1.0, abs(input.throttle))),
             isBoosting: flight.isBoosting,
             isDocked: false,
-            isHyperspace: hyperspaceTimer > 0.0
+            isHyperspace: hyperspaceTimer > 0.0,
+            hullID: commander.activeHull.id,
+            isChaseCam: cameraMode == .chase,
+            isInCombat: inCombat,
+            localGForce: simd_length(flight.localGForce)
         )
 
         return buildHUDTelemetry(input: input, navManager: navManager, commander: commander)
@@ -957,7 +966,7 @@ struct SpaceSceneView: View {
                             sceneController.combat.playerShields = 100.0
                             sceneController.combat.playerHull = 100.0
                             commander.data.fuelTons = commander.data.maxFuelTons
-                            CockpitAudioManager.shared.playTractorScoop()
+                            CockpitAudioManager.shared.playUIConfirm()
                             commander.postBanner("HULL REPAIRED & FUEL TANKS TOPPED UP (100%)")
                         },
                         onLaunchShip: {

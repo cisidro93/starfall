@@ -45,15 +45,15 @@ struct CommoditiesMarketPane: View {
                                 onFocusPane()
                                 focusedRowIndex = index
                                 focusedSubAction = 0
-                                CockpitAudioManager.shared.playUIConfirm()
-                                commander.buyCommodity(item)
+                                if commander.buyCommodity(item) { CockpitAudioManager.shared.playUIConfirm() }
+                                else { CockpitAudioManager.shared.playUICancel() }
                             },
                             onSell: {
                                 onFocusPane()
                                 focusedRowIndex = index
                                 focusedSubAction = 1
-                                CockpitAudioManager.shared.playUIConfirm()
-                                commander.sellCommodity(item)
+                                if commander.sellCommodity(item) { CockpitAudioManager.shared.playUIConfirm() }
+                                else { CockpitAudioManager.shared.playUICancel() }
                             }
                         )
                     }
@@ -217,8 +217,8 @@ struct MissionBoardPane: View {
                             onClaim: {
                                 onFocusPane()
                                 focusedRowIndex = index
-                                CockpitAudioManager.shared.playUIConfirm()
-                                commander.claimCompletedMission(mission.id)
+                                if commander.claimCompletedMission(mission.id) { CockpitAudioManager.shared.playUIConfirm() }
+                                else { CockpitAudioManager.shared.playUICancel() }
                             }
                         )
                     }

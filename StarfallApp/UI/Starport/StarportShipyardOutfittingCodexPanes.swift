@@ -45,6 +45,8 @@ struct ShipyardCatalogPane: View {
                                 if commander.buyOrActivateShip(hull) {
                                     CockpitAudioManager.shared.playUIConfirm()
                                     onShipChanged(hull)
+                                } else {
+                                    CockpitAudioManager.shared.playUICancel()
                                 }
                             }
                         )
@@ -231,8 +233,11 @@ struct OutfittingWorkshopPane: View {
                             onUpgrade: {
                                 onFocusPane()
                                 focusedRowIndex = index
-                                CockpitAudioManager.shared.playUIConfirm()
-                                commander.upgradeModule(kind: slot.moduleKind, costCR: slot.costCR)
+                                if commander.upgradeModule(kind: slot.moduleKind, costCR: slot.costCR) {
+                                    CockpitAudioManager.shared.playUIConfirm()
+                                } else {
+                                    CockpitAudioManager.shared.playUICancel()
+                                }
                             }
                         )
                     }

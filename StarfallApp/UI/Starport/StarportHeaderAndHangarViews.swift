@@ -144,7 +144,6 @@ struct StarportLeftHangarColumn: View {
                 fillsWidth: true,
                 action: {
                     onFocusAction(0)
-                    CockpitAudioManager.shared.playUIConfirm()
                     onRepairAndRefuel()
                 }
             )
@@ -158,6 +157,7 @@ struct StarportLeftHangarColumn: View {
                 action: {
                     onFocusAction(1)
                     if commander.redeemBounties() > 0 { CockpitAudioManager.shared.playUIConfirm() }
+                    else { CockpitAudioManager.shared.playUICancel() }
                 }
             )
 
@@ -171,7 +171,6 @@ struct StarportLeftHangarColumn: View {
                 fillsWidth: true,
                 action: {
                     onFocusAction(2)
-                    CockpitAudioManager.shared.playUIConfirm()
                     onLaunchShip()
                 }
             )

@@ -200,12 +200,11 @@ struct StarportServicesView: View {
             focusRegion = .pane
         case .hangar:
             if focusedHangarAction == 0 {
-                CockpitAudioManager.shared.playUIConfirm()
                 onRepairAndRefuel()
             } else if focusedHangarAction == 1 {
                 if commander.redeemBounties() > 0 { CockpitAudioManager.shared.playUIConfirm() }
+                else { CockpitAudioManager.shared.playUICancel() }
             } else {
-                CockpitAudioManager.shared.playUIConfirm()
                 onLaunchShip()
             }
         case .pane:
@@ -218,31 +217,31 @@ struct StarportServicesView: View {
         case .commodities:
             guard marketItems.indices.contains(focusedRowIndex) else { return }
             let listing = marketItems[focusedRowIndex]
-            CockpitAudioManager.shared.playUIConfirm()
-            if focusedSubAction == 0 {
-                commander.buyCommodity(listing)
-            } else {
-                commander.sellCommodity(listing)
-            }
+            let ok = focusedSubAction == 0 ? commander.buyCommodity(listing) : commander.sellCommodity(listing)
+            if ok { CockpitAudioManager.shared.playUIConfirm() }
+            else { CockpitAudioManager.shared.playUICancel() }
         case .missions:
             guard commander.data.activeMissions.indices.contains(focusedRowIndex) else { return }
             let mission = commander.data.activeMissions[focusedRowIndex]
-            if mission.isCompleted {
-                CockpitAudioManager.shared.playUIConfirm()
-                commander.claimCompletedMission(mission.id)
-            }
+            if commander.claimCompletedMission(mission.id) { CockpitAudioManager.shared.playUIConfirm() }
+            else { CockpitAudioManager.shared.playUICancel() }
         case .shipyard:
             guard CommanderProfile.shipyardCatalog.indices.contains(focusedRowIndex) else { return }
             let hull = CommanderProfile.shipyardCatalog[focusedRowIndex]
             if commander.activeHull.id != hull.id && commander.buyOrActivateShip(hull) {
                 CockpitAudioManager.shared.playUIConfirm()
                 onShipChanged(hull)
+            } else if commander.activeHull.id != hull.id {
+                CockpitAudioManager.shared.playUICancel()
             }
         case .outfitting:
             let specs: [(String, Int)] = [("FSD", 18_000), ("SHIELD", 15_000), ("THRUSTER", 16_000), ("WEAPON", 20_000)]
             guard specs.indices.contains(focusedRowIndex) else { return }
-            CockpitAudioManager.shared.playUIConfirm()
-            commander.upgradeModule(kind: specs[focusedRowIndex].0, costCR: specs[focusedRowIndex].1)
+            if commander.upgradeModule(kind: specs[focusedRowIndex].0, costCR: specs[focusedRowIndex].1) {
+                CockpitAudioManager.shared.playUIConfirm()
+            } else {
+                CockpitAudioManager.shared.playUICancel()
+            }
         case .codex:
             break
         }
