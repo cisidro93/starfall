@@ -85,9 +85,14 @@ struct StarportLeftHangarColumn: View {
 
     private var hasBounties: Bool { commander.data.unclaimedBountiesCR > 0 }
     private var cargoText: String { "\(commander.cargoUsedTons)/\(commander.data.cargoCapacity)" }
+    private var fuelText: String { String(format: "%.1f/%.0f", commander.data.fuelTons, commander.data.maxFuelTons) }
     private var jumpRangeText: String { String(format: "%.1f", commander.jumpRangeLY) }
     private var tractorText: String { String(format: "%.0f", commander.tractorRangeMetres) }
     private var bountyTitle: String { "BOUNTIES \(StarportFormat.signedCredits(commander.data.unclaimedBountiesCR))" }
+    private var serviceFee: Int { commander.serviceRepairAndRefuelCost(missingHullPercent: 0.0) }
+    private var serviceTitle: String {
+        serviceFee > 0 ? "REFUEL & REPAIR (\(serviceFee.formatted(.number)) CR)" : "REFUEL & REPAIR [NOMINAL]"
+    }
 
     var body: some View {
         StarfallPanelFrame(
@@ -123,7 +128,10 @@ struct StarportLeftHangarColumn: View {
                 StarfallTelemetryReadout(label: "CARGO", value: cargoText, unit: "T", tone: .steel, isCompact: true)
                 StarfallTelemetryReadout(label: "JUMP", value: jumpRangeText, unit: "LY", tone: .steel, isCompact: true)
             }
-            StarfallTelemetryReadout(label: "TRACTOR", value: tractorText, unit: "M", tone: .nominal, isCompact: true)
+            HStack(spacing: StarfallTheme.Spacing.xxs) {
+                StarfallTelemetryReadout(label: "FUEL", value: fuelText, unit: "T", tone: commander.data.fuelTons < 4.0 ? .caution : .nominal, isCompact: true)
+                StarfallTelemetryReadout(label: "TRACTOR", value: tractorText, unit: "M", tone: .steel, isCompact: true)
+            }
             StarfallTelemetryReadout(label: "COMBAT", value: commander.combatRankTitle, tone: .caution, isCompact: true)
             StarfallTelemetryReadout(label: "TRADE", value: commander.tradeRankTitle, tone: .nominal, isCompact: true)
             StarfallTelemetryReadout(label: "EXPLORE", value: commander.explorerRankTitle, tone: .neutral, isCompact: true)
@@ -138,7 +146,7 @@ struct StarportLeftHangarColumn: View {
                 .foregroundStyle(StarfallTheme.Colors.inkSecondary)
 
             StarfallTerminalButton(
-                title: "REFUEL & REPAIR [FREE]",
+                title: serviceTitle,
                 tone: .steel,
                 isFocused: isHangarFocused && focusedActionIndex == 0,
                 fillsWidth: true,

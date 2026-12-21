@@ -219,12 +219,14 @@ struct OutfittingWorkshopPane: View {
             ScrollView {
                 VStack(spacing: StarfallTheme.Spacing.sm) {
                     ForEach(Array(Self.slots.enumerated()), id: \.element.id) { index, slot in
+                        let currentGrade = grade(for: slot.moduleKind)
+                        let tierCost = commander.outfittingUpgradeCost(kind: slot.moduleKind, currentGrade: currentGrade)
                         OutfittingUpgradeRow(
                             title: slot.title,
                             detail: slot.detail,
-                            currentGrade: grade(for: slot.moduleKind),
-                            costCR: slot.costCR,
-                            canAfford: commander.data.credits >= slot.costCR,
+                            currentGrade: currentGrade,
+                            costCR: tierCost,
+                            canAfford: commander.data.credits >= tierCost,
                             isFocused: isPaneFocused && focusedRowIndex == index,
                             onSelect: {
                                 onFocusPane()
@@ -233,7 +235,7 @@ struct OutfittingWorkshopPane: View {
                             onUpgrade: {
                                 onFocusPane()
                                 focusedRowIndex = index
-                                if commander.upgradeModule(kind: slot.moduleKind, costCR: slot.costCR) {
+                                if commander.upgradeModule(kind: slot.moduleKind, costCR: tierCost) {
                                     CockpitAudioManager.shared.playUIConfirm()
                                 } else {
                                     CockpitAudioManager.shared.playUICancel()

@@ -8,6 +8,8 @@ struct CommoditiesMarketPane: View {
     @Binding var focusedSubAction: Int
     let onFocusPane: () -> Void
 
+    @State private var tradeQuantity: Int = 1
+
     private var freeCargoTons: Int {
         max(0, commander.data.cargoCapacity - commander.cargoUsedTons)
     }
@@ -26,6 +28,7 @@ struct CommoditiesMarketPane: View {
             )
 
             marketTelemetryStrip
+            tradeQuantityStrip
 
             ScrollView {
                 VStack(spacing: StarfallTheme.Spacing.xs) {
@@ -34,6 +37,7 @@ struct CommoditiesMarketPane: View {
                         CommodityRowView(
                             listing: item,
                             inHold: commander.data.cargoHold[item.id, default: 0],
+                            quantityLabel: tradeQuantity >= 999 ? "ALL" : "\(tradeQuantity)T",
                             isFocused: rowFocused,
                             isBuyFocused: rowFocused && focusedSubAction == 0,
                             isSellFocused: rowFocused && focusedSubAction == 1,
@@ -45,20 +49,40 @@ struct CommoditiesMarketPane: View {
                                 onFocusPane()
                                 focusedRowIndex = index
                                 focusedSubAction = 0
-                                if commander.buyCommodity(item) { CockpitAudioManager.shared.playUIConfirm() }
+                                if commander.buyCommodity(item, quantity: tradeQuantity) { CockpitAudioManager.shared.playUIConfirm() }
                                 else { CockpitAudioManager.shared.playUICancel() }
                             },
                             onSell: {
                                 onFocusPane()
                                 focusedRowIndex = index
                                 focusedSubAction = 1
-                                if commander.sellCommodity(item) { CockpitAudioManager.shared.playUIConfirm() }
+                                if commander.sellCommodity(item, quantity: tradeQuantity) { CockpitAudioManager.shared.playUIConfirm() }
                                 else { CockpitAudioManager.shared.playUICancel() }
                             }
                         )
                     }
                 }
             }
+        }
+    }
+
+    private var tradeQuantityStrip: some View {
+        HStack(spacing: StarfallTheme.Spacing.xs) {
+            Text("BATCH SIZE")
+                .font(StarfallTheme.Typography.label)
+                .foregroundStyle(StarfallTheme.Colors.inkSecondary)
+            ForEach([(1, "1T"), (10, "10T"), (999, "ALL")], id: \.0) { qty, label in
+                StarfallTerminalButton(
+                    title: label,
+                    tone: tradeQuantity == qty ? .steel : .neutral,
+                    isSelected: tradeQuantity == qty,
+                    action: {
+                        tradeQuantity = qty
+                        CockpitAudioManager.shared.playUINavTick()
+                    }
+                )
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -99,6 +123,7 @@ struct CommoditiesMarketPane: View {
 private struct CommodityRowView: View {
     let listing: StationMarketListing
     let inHold: Int
+    let quantityLabel: String
     let isFocused: Bool
     let isBuyFocused: Bool
     let isSellFocused: Bool
@@ -140,14 +165,14 @@ private struct CommodityRowView: View {
                 .frame(minWidth: 132, alignment: .trailing)
 
                 StarfallTerminalButton(
-                    title: "BUY \(listing.buyPriceCR.formatted(.number))",
+                    title: "BUY \(quantityLabel) @ \(listing.buyPriceCR.formatted(.number))",
                     tone: .steel,
                     isFocused: isBuyFocused,
                     action: onBuy
                 )
 
                 StarfallTerminalButton(
-                    title: "SELL \(listing.sellPriceCR.formatted(.number))",
+                    title: "SELL \(quantityLabel) @ \(listing.sellPriceCR.formatted(.number))",
                     tone: inHold > 0 ? .nominal : .neutral,
                     isFocused: isSellFocused,
                     isDisabled: inHold == 0,
@@ -237,9 +262,9 @@ private struct MissionContractCardView: View {
     private var contractTone: StarfallTone {
         if mission.isCompleted { return .nominal }
         switch mission.kind {
-        case .bounty: return .alert
+        case .bounty, .bossHunt: return .alert
         case .mining: return .caution
-        case .salvage: return .steel
+        case .salvage, .survey: return .steel
         }
     }
 

@@ -59,7 +59,7 @@ struct StarportServicesView: View {
     @FocusState private var isConsoleFocused: Bool
 
     private var marketItems: [StationMarketListing] {
-        let seed = abs(navManager.primaryStationName.hashValue % 997)
+        let seed = CommanderProfile.stableStationSeed(navManager.primaryStationName)
         return commander.marketListings(for: navManager.primaryEconomy, stationSeed: seed)
     }
 
@@ -239,9 +239,10 @@ struct StarportServicesView: View {
                 CockpitAudioManager.shared.playUICancel()
             }
         case .outfitting:
-            let specs: [(String, Int)] = [("FSD", 18_000), ("SHIELD", 15_000), ("THRUSTER", 16_000), ("WEAPON", 20_000)]
-            guard specs.indices.contains(focusedRowIndex) else { return }
-            if commander.upgradeModule(kind: specs[focusedRowIndex].0, costCR: specs[focusedRowIndex].1) {
+            let kinds = ["FSD", "SHIELD", "THRUSTER", "WEAPON"]
+            guard kinds.indices.contains(focusedRowIndex) else { return }
+            let kind = kinds[focusedRowIndex]
+            if commander.upgradeModule(kind: kind) {
                 CockpitAudioManager.shared.playUIConfirm()
             } else {
                 CockpitAudioManager.shared.playUICancel()

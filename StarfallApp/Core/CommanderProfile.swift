@@ -1,102 +1,12 @@
 import Foundation
 import StarfallGalaxy
 
-struct ShipHullCatalogItem: Identifiable, Sendable {
-    let id: String
-    let name: String
-    let roleTitle: String
-    let summary: String
-    let priceCR: Int
-    let cargoCapacity: Int
-    let baseShieldHP: Float
-    let baseHullHP: Float
-    let tractorRangeMetres: Double
-    let miningYieldBonus: Int
-    let jumpRangeBonusLY: Double
-    let weaponDamageMultiplier: Float
-    let flightSpec: ShipSpec
-
-    var artworkAssetName: String {
-        switch id {
-        case "sf2a_viper": return "art_ship_viper"
-        case "sf4c_cobra": return "art_ship_cobra"
-        case "sf7t_atlas": return "art_ship_atlas"
-        case "sf9x_astrolabe": return "art_ship_astrolabe"
-        default: return "art_ship_kestrel"
-        }
-    }
-}
-
-struct CommodityItem: Identifiable, Sendable {
-    let id: String
-    let name: String
-    let category: String
-    let basePriceCR: Int
-    let producedBy: Economy
-    let consumedBy: Economy
-
-    var exportHintText: String {
-        "PRODUCED BY \(producedBy.rawValue.uppercased()) → EXPORT TO \(consumedBy.rawValue.uppercased()) (+34%)"
-    }
-}
-
-struct StationMarketListing: Identifiable, Sendable {
-    let id: String
-    let commodity: CommodityItem
-    let buyPriceCR: Int
-    let sellPriceCR: Int
-    let supplyTag: String
-}
-
-enum SoloContractKind: String, Codable, Sendable {
-    case bounty = "BOUNTY SWEEP"
-    case mining = "MINING QUOTA"
-    case salvage = "SALVAGE RECOVERY"
-}
-
-struct SoloContractMission: Identifiable, Codable, Sendable {
-    let id: String
-    let title: String
-    let description: String
-    let rewardCR: Int
-    let requiredKills: Int
-    var currentKills: Int
-    var contractKindRaw: String?
-
-    var kind: SoloContractKind {
-        SoloContractKind(rawValue: contractKindRaw ?? "") ?? .bounty
-    }
-
-    var isCompleted: Bool { currentKills >= requiredKills }
-}
-
-struct CommanderSaveData: Codable, Sendable {
-    var commanderName: String = "CMDR ISIDRO"
-    var credits: Int = 25_000
-    var unclaimedBountiesCR: Int = 0
-    var totalKills: Int = 0
-    var systemsVisited: Int = 1
-    var tradeProfitCR: Int = 0
-    var currentSystemRawID: UInt64 = Galaxy().sol.id.rawValue
-    var currentHullID: String? = "sf1v_kestrel"
-    var ownedHullIDs: [String]? = ["sf1v_kestrel"]
-    var fuelTons: Float = 16.0
-    var maxFuelTons: Float = 16.0
-    var cargoCapacity: Int = 20
-    var cargoHold: [String: Int] = [:]
-    var fsdGrade: Int = 1        // 1..4 (Class D..A)
-    var shieldGrade: Int = 1     // 1..4
-    var thrusterGrade: Int = 1   // 1..4
-    var weaponGrade: Int = 1     // 1..4
-    var activeMissions: [SoloContractMission] = []
-}
-
 @MainActor
 final class CommanderProfile: ObservableObject {
     @Published var data = CommanderSaveData()
     @Published var isDocked: Bool = false
     @Published var dockedStationName: String = "Gagarin Gateway"
-    @Published var statusBannerMessage: String = "SYSTEMS ONLINE • BLUE THROTTLE ZONE = MAX AGILITY"
+    @Published var statusBannerMessage: String = "SYSTEMS ONLINE • OPTIMAL TURN BAND = MAX AGILITY"
     /// Non-published timer so banner countdown doesn't invalidate SwiftUI every frame.
     var statusBannerTimer: Float = 4.0
 
@@ -106,172 +16,8 @@ final class CommanderProfile: ObservableObject {
     private var commsTimer: Float = 9.0
     private var commsIndex: Int = 0
 
-    static let shipyardCatalog: [ShipHullCatalogItem] = [
-        ShipHullCatalogItem(
-            id: "sf1v_kestrel",
-            name: "SF-1V Kestrel",
-            roleTitle: "Light Multi-Role Scout",
-            summary: "Balanced starter delta starfighter with nimble pitch authority and 20T modular cargo bay.",
-            priceCR: 0,
-            cargoCapacity: 20,
-            baseShieldHP: 100.0,
-            baseHullHP: 100.0,
-            tractorRangeMetres: 130.0,
-            miningYieldBonus: 1,
-            jumpRangeBonusLY: 0.0,
-            weaponDamageMultiplier: 1.0,
-            flightSpec: ShipSpec.loadStarterSpec()
-        ),
-        ShipHullCatalogItem(
-            id: "sf2a_viper",
-            name: "SF-2A Viper",
-            roleTitle: "Heavy Combat Interceptor",
-            summary: "High-velocity bounty-hunting interceptor with twin overcharged hardpoints (+30% DPS) and 305 m/s cruise speed.",
-            priceCR: 65_000,
-            cargoCapacity: 18,
-            baseShieldHP: 140.0,
-            baseHullHP: 125.0,
-            tractorRangeMetres: 145.0,
-            miningYieldBonus: 1,
-            jumpRangeBonusLY: 1.5,
-            weaponDamageMultiplier: 1.30,
-            flightSpec: ShipSpec(
-                id: "sf2a_viper",
-                name: "SF-2A Viper",
-                shipClass: "Heavy Interceptor",
-                maxSpeed: 305.0,
-                reverseMaxSpeed: 150.0,
-                boostSpeed: 495.0,
-                forwardAcceleration: 118.0,
-                reverseAcceleration: 78.0,
-                lateralAcceleration: 84.0,
-                verticalAcceleration: 84.0,
-                pitchRateDeg: 74.0,
-                rollRateDeg: 112.0,
-                yawRateDeg: 66.0,
-                angularResponse: 12.5,
-                linearDampingFA: 6.0,
-                boostDuration: 2.4,
-                boostCooldown: 3.8,
-                boostAcceleration: 255.0
-            )
-        ),
-        ShipHullCatalogItem(
-            id: "sf4c_cobra",
-            name: "SF-4C Cobra Mk IV",
-            roleTitle: "Medium Multi-Role Combat Trader",
-            summary: "Iconic twin-strut frontier cruiser combining 48T cargo capacity, reinforced shields, and +20% weapon output.",
-            priceCR: 145_000,
-            cargoCapacity: 48,
-            baseShieldHP: 180.0,
-            baseHullHP: 175.0,
-            tractorRangeMetres: 170.0,
-            miningYieldBonus: 1,
-            jumpRangeBonusLY: 3.5,
-            weaponDamageMultiplier: 1.20,
-            flightSpec: ShipSpec(
-                id: "sf4c_cobra",
-                name: "SF-4C Cobra Mk IV",
-                shipClass: "Multi-Role Cruiser",
-                maxSpeed: 278.0,
-                reverseMaxSpeed: 135.0,
-                boostSpeed: 460.0,
-                forwardAcceleration: 98.0,
-                reverseAcceleration: 68.0,
-                lateralAcceleration: 70.0,
-                verticalAcceleration: 70.0,
-                pitchRateDeg: 64.0,
-                rollRateDeg: 96.0,
-                yawRateDeg: 60.0,
-                angularResponse: 11.2,
-                linearDampingFA: 5.6,
-                boostDuration: 2.3,
-                boostCooldown: 4.2,
-                boostAcceleration: 230.0
-            )
-        ),
-        ShipHullCatalogItem(
-            id: "sf7t_atlas",
-            name: "SF-7T Atlas Barge",
-            roleTitle: "Industrial Miner & Heavy Freighter",
-            summary: "Dedicated deep-belt mining & trade vessel with 100T cargo hold, 260m magnetic tractor array, and 2x ore extraction yield.",
-            priceCR: 260_000,
-            cargoCapacity: 100,
-            baseShieldHP: 220.0,
-            baseHullHP: 250.0,
-            tractorRangeMetres: 260.0,
-            miningYieldBonus: 2,
-            jumpRangeBonusLY: 4.0,
-            weaponDamageMultiplier: 1.15,
-            flightSpec: ShipSpec(
-                id: "sf7t_atlas",
-                name: "SF-7T Atlas Barge",
-                shipClass: "Industrial Miner & Hauler",
-                maxSpeed: 235.0,
-                reverseMaxSpeed: 115.0,
-                boostSpeed: 395.0,
-                forwardAcceleration: 82.0,
-                reverseAcceleration: 58.0,
-                lateralAcceleration: 62.0,
-                verticalAcceleration: 62.0,
-                pitchRateDeg: 54.0,
-                rollRateDeg: 80.0,
-                yawRateDeg: 52.0,
-                angularResponse: 9.8,
-                linearDampingFA: 5.2,
-                boostDuration: 2.2,
-                boostCooldown: 4.6,
-                boostAcceleration: 195.0
-            )
-        ),
-        ShipHullCatalogItem(
-            id: "sf9x_astrolabe",
-            name: "SF-9X Astrolabe Corvette",
-            roleTitle: "Endgame Deep-Space Flagship",
-            summary: "Pinnacle gold-trimmed command corvette with 320 Shield/Hull, +50% weapon damage, +8 LY jump range, and 85T hold.",
-            priceCR: 550_000,
-            cargoCapacity: 85,
-            baseShieldHP: 320.0,
-            baseHullHP: 300.0,
-            tractorRangeMetres: 240.0,
-            miningYieldBonus: 2,
-            jumpRangeBonusLY: 8.0,
-            weaponDamageMultiplier: 1.50,
-            flightSpec: ShipSpec(
-                id: "sf9x_astrolabe",
-                name: "SF-9X Astrolabe",
-                shipClass: "Command Corvette",
-                maxSpeed: 295.0,
-                reverseMaxSpeed: 145.0,
-                boostSpeed: 485.0,
-                forwardAcceleration: 112.0,
-                reverseAcceleration: 76.0,
-                lateralAcceleration: 78.0,
-                verticalAcceleration: 78.0,
-                pitchRateDeg: 68.0,
-                rollRateDeg: 102.0,
-                yawRateDeg: 64.0,
-                angularResponse: 11.8,
-                linearDampingFA: 5.8,
-                boostDuration: 2.6,
-                boostCooldown: 3.6,
-                boostAcceleration: 250.0
-            )
-        )
-    ]
-
-    static let allCommodities: [CommodityItem] = [
-        CommodityItem(id: "titanium", name: "Titanium", category: "Metals", basePriceCR: 1_120, producedBy: .refinery, consumedBy: .highTech),
-        CommodityItem(id: "superconductors", name: "Superconductors", category: "Materials", basePriceCR: 6_450, producedBy: .refinery, consumedBy: .highTech),
-        CommodityItem(id: "quantum_processors", name: "Quantum Processors", category: "Technology", basePriceCR: 8_900, producedBy: .highTech, consumedBy: .industrial),
-        CommodityItem(id: "medical_diagnostics", name: "Medical Diagnostic Gear", category: "Technology", basePriceCR: 4_200, producedBy: .highTech, consumedBy: .colony),
-        CommodityItem(id: "robotics", name: "Autonomous Robotics", category: "Machinery", basePriceCR: 3_150, producedBy: .industrial, consumedBy: .extraction),
-        CommodityItem(id: "power_generators", name: "Fusion Generators", category: "Machinery", basePriceCR: 2_600, producedBy: .industrial, consumedBy: .agriculture),
-        CommodityItem(id: "agri_medicines", name: "Agri-Biotech Supplies", category: "Foods & Bio", basePriceCR: 1_850, producedBy: .agriculture, consumedBy: .extraction),
-        CommodityItem(id: "painite_ore", name: "Core Crystal Ore", category: "Minerals (Mined)", basePriceCR: 11_400, producedBy: .extraction, consumedBy: .refinery),
-        CommodityItem(id: "void_opals", name: "Void Opal Crystals", category: "Deep Minerals (Mined)", basePriceCR: 16_800, producedBy: .extraction, consumedBy: .highTech),
-        CommodityItem(id: "salvage_core", name: "Ancient Salvage Core", category: "Recovered Salvage", basePriceCR: 14_200, producedBy: .colony, consumedBy: .highTech)
-    ]
+    static let shipyardCatalog: [ShipHullCatalogItem] = CommanderCatalog.shipyardCatalog
+    static let allCommodities: [CommodityItem] = CommanderCatalog.allCommodities
 
     init() {
         loadFromDisk()
@@ -279,6 +25,16 @@ final class CommanderProfile: ObservableObject {
         if data.activeMissions.count < 3 {
             seedStarterMissions()
         }
+    }
+
+    /// Deterministic FNV-1a station hash (stable across launches unlike `String.hashValue`).
+    static func stableStationSeed(_ name: String) -> Int {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in name.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 0x100000001b3
+        }
+        return Int(hash % 997)
     }
 
     var activeHull: ShipHullCatalogItem {
@@ -324,15 +80,48 @@ final class CommanderProfile: ObservableObject {
         data.cargoHold.values.reduce(0, +)
     }
 
+    /// Tiered upgrade pricing scaled toward a rewarding 40–60h career arc.
+    func outfittingUpgradeCost(kind: String, currentGrade: Int) -> Int {
+        let base: Int
+        switch kind {
+        case "FSD": base = 32_000
+        case "SHIELD": base = 28_000
+        case "THRUSTER": base = 30_000
+        default: base = 38_000
+        }
+        switch currentGrade {
+        case 1: return base          // D -> C (28k–38k)
+        case 2: return base * 3      // C -> B (84k–114k)
+        case 3: return base * 9      // B -> A (252k–342k)
+        default: return 0
+        }
+    }
+
+    func grade(for kind: String) -> Int {
+        switch kind {
+        case "FSD": return data.fsdGrade
+        case "SHIELD": return data.shieldGrade
+        case "THRUSTER": return data.thrusterGrade
+        default: return data.weaponGrade
+        }
+    }
+
+    func serviceRepairAndRefuelCost(missingHullPercent: Float) -> Int {
+        let missingFuel = max(0.0, data.maxFuelTons - data.fuelTons)
+        let fuelCost = Int((missingFuel * 120.0).rounded())
+        let hullCost = Int((max(0.0, missingHullPercent) * 45.0).rounded())
+        return fuelCost + hullCost
+    }
+
     var combatRankTitle: String {
         switch data.totalKills {
         case 0: return "HARMLESS"
-        case 1...3: return "MOSTLY HARMLESS"
-        case 4...8: return "NOVICE"
-        case 9...16: return "COMPETENT"
-        case 17...30: return "EXPERT"
-        case 31...50: return "DANGEROUS"
-        case 51...80: return "DEADLY"
+        case 1...5: return "MOSTLY HARMLESS"
+        case 6...14: return "NOVICE"
+        case 15...30: return "COMPETENT"
+        case 31...60: return "EXPERT"
+        case 61...110: return "DANGEROUS"
+        case 111...180: return "DEADLY"
         default: return "ELITE"
         }
     }
@@ -340,22 +129,22 @@ final class CommanderProfile: ObservableObject {
     var explorerRankTitle: String {
         switch data.systemsVisited {
         case 1: return "AIMLESS"
-        case 2...3: return "MOSTLY AIMLESS"
-        case 4...7: return "SCOUT"
-        case 8...14: return "SURVEYOR"
-        case 15...25: return "PATHFINDER"
-        case 26...45: return "RANGER"
+        case 2...4: return "MOSTLY AIMLESS"
+        case 5...9: return "SCOUT"
+        case 10...19: return "SURVEYOR"
+        case 20...34: return "PATHFINDER"
+        case 35...59: return "RANGER"
         default: return "ELITE EXPLORER"
         }
     }
 
     var tradeRankTitle: String {
         switch data.tradeProfitCR {
-        case ..<5_000: return "PENNILESS"
-        case 5_000..<25_000: return "PEDDLER"
-        case 25_000..<80_000: return "DEALER"
-        case 80_000..<250_000: return "MERCHANT"
-        case 250_000..<750_000: return "BROKER"
+        case ..<15_000: return "PENNILESS"
+        case 15_000..<75_000: return "PEDDLER"
+        case 75_000..<250_000: return "DEALER"
+        case 250_000..<850_000: return "MERCHANT"
+        case 850_000..<2_500_000: return "BROKER"
         default: return "ELITE TYCOON"
         }
     }
@@ -369,6 +158,9 @@ final class CommanderProfile: ObservableObject {
         radioSender = sender
         radioMessage = message
         commsTimer = 11.0
+        if !isDocked {
+            CockpitAudioManager.shared.playRadioSquelch()
+        }
     }
 
     func stepCommsTicker(dt: Float, systemName: String, stationName: String, securityText: String) {
@@ -378,16 +170,29 @@ final class CommanderProfile: ObservableObject {
         commsIndex += 1
 
         let chatter: [(String, String)] = [
-            ("\(stationName.uppercased()) CONTROL", "Heavy Hauler CSV-Demeter cleared for Approach Lane 04. Maintain 100 m/s inside perimeter."),
-            ("MINING BARGE [BELT ALPHA]", "Cracked a high-purity Void Opal motherlode in the Asteroid Belt—tractor beams at full capacity!"),
-            ("\(systemName.uppercased()) AUTHORITY", "Security status \(securityText). All pilots report rogue drone telemetry immediately."),
-            ("CONVOY ESCORT [NAV BEACON]", "Trade lane to \(stationName) is green. Watch for pirate interceptors near the Forsaken Hulk."),
+            ("\(stationName.uppercased()) CONTROL", "Heavy Hauler CSV-Demeter cleared for Approach Lane 04. Maintain 95 m/s inside aperture."),
+            ("MINING BARGE [BELT ALPHA]", "Cracked a Deep-Veined Opal motherlode in the Asteroid Belt—tractor beams at full load."),
+            ("\(systemName.uppercased()) AUTHORITY", "Security rating \(securityText). Report hostile drone telemetry immediately."),
+            ("CONVOY ESCORT [NAV BEACON]", "Trade lane to \(stationName) is green. Watch for raiders near the Forsaken Hulk."),
             ("DEEP SALVAGE CREW", "Picking up encrypted black-box transponders near the Unidentified Signal Source."),
-            ("TRADER COMM-LINK", "High-Tech systems are paying top credit for Void Opals, Superconductors, and Salvage Cores today.")
+            ("TRADER COMM-LINK", "High-Tech systems are paying peak credit for Deep-Veined Opals and Orbital Cryo Suites.")
         ]
         let pick = chatter[commsIndex % chatter.count]
         radioSender = pick.0
         radioMessage = pick.1
+        if !isDocked {
+            CockpitAudioManager.shared.playRadioSquelch()
+        }
+    }
+
+    func recordSystemVisited(_ rawID: UInt64) {
+        if !data.visitedSystemRawIDs.contains(rawID) {
+            data.visitedSystemRawIDs.append(rawID)
+            for i in data.activeMissions.indices where data.activeMissions[i].kind == .survey && !data.activeMissions[i].isCompleted {
+                data.activeMissions[i].currentKills += 1
+            }
+        }
+        data.systemsVisited = max(1, data.visitedSystemRawIDs.count)
     }
 
     func recordPirateKill(callsign: String, isBoss: Bool = false) {
@@ -395,13 +200,14 @@ final class CommanderProfile: ObservableObject {
         data.totalKills += 1
         data.unclaimedBountiesCR += bounty
         for i in data.activeMissions.indices {
-            if data.activeMissions[i].kind == .bounty && data.activeMissions[i].currentKills < data.activeMissions[i].requiredKills {
+            let m = data.activeMissions[i]
+            if !m.isCompleted && (m.kind == .bounty || (m.kind == .bossHunt && isBoss)) {
                 data.activeMissions[i].currentKills += 1
             }
         }
-        postBanner("TARGET DESTROYED (\(callsign)) • +\(bounty) CR BOUNTY VOUCHER", duration: 4.2)
+        postBanner("TARGET DESTROYED (\(callsign)) • +\(bounty.formatted(.number)) CR BOUNTY", duration: 4.2)
         if isBoss {
-            postRadioComms(sender: "SYSTEM AUTHORITY", message: "Confirmed kill on Wanted Dread-Leader \(callsign)! Bounty voucher logged.")
+            postRadioComms(sender: "SYSTEM AUTHORITY", message: "Confirmed kill on Wanted Dread-Leader \(callsign). Bounty voucher logged.")
         }
         saveToDisk()
     }
@@ -410,18 +216,24 @@ final class CommanderProfile: ObservableObject {
         let yieldTons = isMiningOre ? activeHull.miningYieldBonus : 1
         let spaceLeft = max(0, data.cargoCapacity - cargoUsedTons)
         guard spaceLeft > 0 else {
+            CockpitAudioManager.shared.playUICancel()
             postBanner("CARGO HOLD FULL (\(data.cargoCapacity) T) • SELL CARGO AT STARPORT", duration: 3.5)
             return
         }
         let added = min(spaceLeft, yieldTons)
         data.cargoHold[commodityID, default: 0] += added
+        // Salvaged/mined cargo has 0 purchase cost basis so full sell value counts as profit
+        if data.cargoAverageCostCR[commodityID] == nil {
+            data.cargoAverageCostCR[commodityID] = 0
+        }
 
+        // Count canisters (1 per scoop), NOT tonnage yield, for mission progress
         let targetKind: SoloContractKind = isMiningOre ? .mining : .salvage
         for i in data.activeMissions.indices {
-            if data.activeMissions[i].kind == targetKind && data.activeMissions[i].currentKills < data.activeMissions[i].requiredKills {
+            if data.activeMissions[i].kind == targetKind && !data.activeMissions[i].isCompleted {
                 data.activeMissions[i].currentKills = min(
                     data.activeMissions[i].requiredKills,
-                    data.activeMissions[i].currentKills + added
+                    data.activeMissions[i].currentKills + 1
                 )
             }
         }
@@ -432,6 +244,10 @@ final class CommanderProfile: ObservableObject {
     }
 
     func buyOrActivateShip(_ hull: ShipHullCatalogItem) -> Bool {
+        if cargoUsedTons > hull.cargoCapacity {
+            postBanner("CARGO OVERFLOW: SELL \(cargoUsedTons - hull.cargoCapacity) T BEFORE BOARDING \(hull.name.uppercased())")
+            return false
+        }
         var owned = data.ownedHullIDs ?? ["sf1v_kestrel"]
         if owned.contains(hull.id) {
             data.currentHullID = hull.id
@@ -458,12 +274,8 @@ final class CommanderProfile: ObservableObject {
 
     private func syncHullCapacity() {
         data.cargoCapacity = activeHull.cargoCapacity
-        if data.ownedHullIDs == nil {
-            data.ownedHullIDs = ["sf1v_kestrel"]
-        }
-        if data.currentHullID == nil {
-            data.currentHullID = "sf1v_kestrel"
-        }
+        if data.ownedHullIDs == nil { data.ownedHullIDs = ["sf1v_kestrel"] }
+        if data.currentHullID == nil { data.currentHullID = "sf1v_kestrel" }
     }
 
     func redeemBounties() -> Int {
@@ -471,7 +283,7 @@ final class CommanderProfile: ObservableObject {
         guard amount > 0 else { return 0 }
         data.credits += amount
         data.unclaimedBountiesCR = 0
-        postBanner("AUTHORITY CONTACT: REDEEMED +\(amount) CR IN BOUNTIES")
+        postBanner("AUTHORITY CONTACT: REDEEMED +\(amount.formatted(.number)) CR IN BOUNTIES")
         saveToDisk()
         return amount
     }
@@ -485,7 +297,7 @@ final class CommanderProfile: ObservableObject {
         if data.activeMissions.count < 3 {
             seedStarterMissions()
         }
-        postBanner("MISSION COMPLETE • CREDITED +\(reward) CR")
+        postBanner("MISSION COMPLETE • CREDITED +\(reward.formatted(.number)) CR")
         saveToDisk()
         return true
     }
@@ -498,10 +310,10 @@ final class CommanderProfile: ObservableObject {
             let supplyTag: String
 
             if item.producedBy == economy {
-                priceMultiplier = 0.72 * jitterFactor
+                priceMultiplier = 0.74 * jitterFactor
                 supplyTag = "HIGH SUPPLY (BUY CHEAP)"
             } else if item.consumedBy == economy {
-                priceMultiplier = 1.36 * jitterFactor
+                priceMultiplier = 1.34 * jitterFactor
                 supplyTag = "HIGH DEMAND (SELL HIGH)"
             } else {
                 priceMultiplier = 1.00 * jitterFactor
@@ -521,75 +333,76 @@ final class CommanderProfile: ObservableObject {
     }
 
     @discardableResult
-    func buyCommodity(_ listing: StationMarketListing) -> Bool {
-        guard cargoUsedTons < data.cargoCapacity else {
+    func buyCommodity(_ listing: StationMarketListing, quantity: Int = 1) -> Bool {
+        let freeBay = max(0, data.cargoCapacity - cargoUsedTons)
+        guard freeBay > 0 else {
             postBanner("CARGO HOLD FULL (\(data.cargoCapacity) T)")
             return false
         }
-        guard data.credits >= listing.buyPriceCR else {
+        let maxAffordable = data.credits / max(1, listing.buyPriceCR)
+        guard maxAffordable > 0 else {
             postBanner("INSUFFICIENT CREDITS")
             return false
         }
-        data.credits -= listing.buyPriceCR
-        data.cargoHold[listing.id, default: 0] += 1
-        postBanner("PURCHASED 1T \(listing.commodity.name.uppercased()) (-\(listing.buyPriceCR) CR)")
+        let qty = min(max(1, quantity), min(freeBay, maxAffordable))
+        let totalCost = qty * listing.buyPriceCR
+        let prevQty = data.cargoHold[listing.id, default: 0]
+        let prevAvg = data.cargoAverageCostCR[listing.id, default: listing.buyPriceCR]
+        let newQty = prevQty + qty
+        data.cargoAverageCostCR[listing.id] = ((prevQty * prevAvg) + totalCost) / max(1, newQty)
+        data.credits -= totalCost
+        data.cargoHold[listing.id] = newQty
+        postBanner("PURCHASED \(qty)T \(listing.commodity.name.uppercased()) (-\(totalCost.formatted(.number)) CR)")
         saveToDisk()
         return true
     }
 
     @discardableResult
-    func sellCommodity(_ listing: StationMarketListing) -> Bool {
+    func sellCommodity(_ listing: StationMarketListing, quantity: Int = 1) -> Bool {
         let held = data.cargoHold[listing.id, default: 0]
         guard held > 0 else { return false }
-        data.cargoHold[listing.id] = held - 1
-        if data.cargoHold[listing.id] == 0 {
+        let qty = min(max(1, quantity), held)
+        let avgCost = data.cargoAverageCostCR[listing.id, default: listing.commodity.basePriceCR]
+        let revenue = qty * listing.sellPriceCR
+        let realProfit = max(0, (listing.sellPriceCR - avgCost) * qty)
+        let remaining = held - qty
+        if remaining == 0 {
             data.cargoHold.removeValue(forKey: listing.id)
+            data.cargoAverageCostCR.removeValue(forKey: listing.id)
+        } else {
+            data.cargoHold[listing.id] = remaining
         }
-        data.credits += listing.sellPriceCR
-        let profit = max(0, listing.sellPriceCR - listing.commodity.basePriceCR)
-        data.tradeProfitCR += max(450, profit)
-        postBanner("SOLD 1T \(listing.commodity.name.uppercased()) (+\(listing.sellPriceCR) CR)")
+        data.credits += revenue
+        data.tradeProfitCR += realProfit
+        postBanner("SOLD \(qty)T \(listing.commodity.name.uppercased()) (+\(revenue.formatted(.number)) CR)")
         saveToDisk()
         return true
     }
 
     @discardableResult
-    func upgradeModule(kind: String, costCR: Int) -> Bool {
-        guard data.credits >= costCR else {
-            postBanner("INSUFFICIENT CREDITS FOR OUTFITTING")
+    func upgradeModule(kind: String, costCR: Int? = nil) -> Bool {
+        let current = grade(for: kind)
+        guard current < 4 else { return false }
+        let resolvedCost = costCR ?? outfittingUpgradeCost(kind: kind, currentGrade: current)
+        guard data.credits >= resolvedCost else {
+            postBanner("INSUFFICIENT CREDITS (\(resolvedCost.formatted(.number)) CR REQ)")
             return false
         }
         switch kind {
-        case "FSD":
-            guard data.fsdGrade < 4 else { return false }
-            data.fsdGrade += 1
-        case "SHIELD":
-            guard data.shieldGrade < 4 else { return false }
-            data.shieldGrade += 1
-        case "THRUSTER":
-            guard data.thrusterGrade < 4 else { return false }
-            data.thrusterGrade += 1
-        case "WEAPON":
-            guard data.weaponGrade < 4 else { return false }
-            data.weaponGrade += 1
-        default:
-            return false
+        case "FSD": data.fsdGrade += 1
+        case "SHIELD": data.shieldGrade += 1
+        case "THRUSTER": data.thrusterGrade += 1
+        case "WEAPON": data.weaponGrade += 1
+        default: return false
         }
-        data.credits -= costCR
-        postBanner("OUTFITTING INSTALLED: \(kind) UPGRADED TO CLASS \(gradeLetter(for: kind))")
+        data.credits -= resolvedCost
+        postBanner("OUTFITTING INSTALLED: \(kind) CLASS \(gradeLetter(for: kind))")
         saveToDisk()
         return true
     }
 
     private func gradeLetter(for kind: String) -> String {
-        let g: Int
-        switch kind {
-        case "FSD": g = data.fsdGrade
-        case "SHIELD": g = data.shieldGrade
-        case "THRUSTER": g = data.thrusterGrade
-        default: g = data.weaponGrade
-        }
-        switch g {
+        switch grade(for: kind) {
         case 1: return "D"
         case 2: return "C"
         case 3: return "B"
@@ -601,31 +414,29 @@ final class CommanderProfile: ObservableObject {
         let existingIDs = Set(data.activeMissions.map(\.id))
         let pool: [SoloContractMission] = [
             SoloContractMission(
-                id: "msn_bounty_1",
-                title: "PATROL SWEEP: ELIMINATE 2 PIRATES",
-                description: "Destroy 2 wanted pirate drones in the HazRES or station perimeter.",
-                rewardCR: 28_000,
-                requiredKills: 2,
-                currentKills: 0,
-                contractKindRaw: SoloContractKind.bounty.rawValue
+                id: "msn_bounty_1", title: "PATROL SWEEP: ELIMINATE 2 RAIDERS",
+                description: "Destroy 2 wanted drones in the combat pocket or station perimeter.",
+                rewardCR: 28_000, requiredKills: 2, currentKills: 0, contractKindRaw: SoloContractKind.bounty.rawValue
             ),
             SoloContractMission(
-                id: "msn_mining_1",
-                title: "MINING QUOTA: EXTRACT 3T ASTEROID ORE",
-                description: "Warp to Asteroid Belt Alpha, blast mineral rocks with lasers, and tractor-scoop 3 canisters of ore.",
-                rewardCR: 36_000,
-                requiredKills: 3,
-                currentKills: 0,
-                contractKindRaw: SoloContractKind.mining.rawValue
+                id: "msn_mining_1", title: "MINING QUOTA: SCOOP 3 ORE CANISTERS",
+                description: "Blast mineral asteroids in Belt Alpha and tractor-scoop 3 ore canisters.",
+                rewardCR: 34_000, requiredKills: 3, currentKills: 0, contractKindRaw: SoloContractKind.mining.rawValue
             ),
             SoloContractMission(
-                id: "msn_salvage_1",
-                title: "SALVAGE OP: RECOVER 2 WRECK CORES",
-                description: "Tractor-scoop 2 salvage canisters from destroyed raiders, derelict hulks, or Signal Sources.",
-                rewardCR: 32_000,
-                requiredKills: 2,
-                currentKills: 0,
-                contractKindRaw: SoloContractKind.salvage.rawValue
+                id: "msn_salvage_1", title: "SALVAGE OP: RECOVER 2 WRECK CORES",
+                description: "Recover 2 salvage canisters from raiders, derelict hulks, or Signal Sources.",
+                rewardCR: 30_000, requiredKills: 2, currentKills: 0, contractKindRaw: SoloContractKind.salvage.rawValue
+            ),
+            SoloContractMission(
+                id: "msn_boss_1", title: "HIGH-VALUE TARGET: PIRATE LORD",
+                description: "Track down and neutralize 1 Dread-Leader raider signature.",
+                rewardCR: 55_000, requiredKills: 1, currentKills: 0, contractKindRaw: SoloContractKind.bossHunt.rawValue
+            ),
+            SoloContractMission(
+                id: "msn_survey_1", title: "SYSTEM SURVEY: CHART 2 NEW SYSTEMS",
+                description: "Jump to 2 previously unvisited star systems using the Star Chart.",
+                rewardCR: 42_000, requiredKills: 2, currentKills: 0, contractKindRaw: SoloContractKind.survey.rawValue
             )
         ]
 
@@ -634,22 +445,44 @@ final class CommanderProfile: ObservableObject {
         }
     }
 
-    private var saveFileURL: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        return docs.appendingPathComponent("starfall_commander_save.json")
+    private var saveDirectoryURL: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    }
+
+    private var saveFileURL: URL? {
+        saveDirectoryURL?.appendingPathComponent("starfall_commander_save.json")
+    }
+
+    private var backupFileURL: URL? {
+        saveDirectoryURL?.appendingPathComponent("starfall_commander_save.backup.json")
     }
 
     func saveToDisk() {
-        if let encoded = try? JSONEncoder().encode(data) {
-            try? encoded.write(to: saveFileURL, options: .atomic)
+        guard let url = saveFileURL, let backupURL = backupFileURL else { return }
+        let snapshot = data
+        Task.detached(priority: .utility) {
+            guard let encoded = try? JSONEncoder().encode(snapshot) else { return }
+            let fm = FileManager.default
+            if fm.fileExists(atPath: url.path) {
+                try? fm.removeItem(at: backupURL)
+                try? fm.copyItem(at: url, to: backupURL)
+            }
+            try? encoded.write(to: url, options: .atomic)
         }
     }
 
     func loadFromDisk() {
-        guard let raw = try? Data(contentsOf: saveFileURL),
-              let decoded = try? JSONDecoder().decode(CommanderSaveData.self, from: raw) else {
+        guard let url = saveFileURL else { return }
+        if let raw = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode(CommanderSaveData.self, from: raw) {
+            data = decoded
             return
         }
-        data = decoded
+        if let backupURL = backupFileURL,
+           let raw = try? Data(contentsOf: backupURL),
+           let decoded = try? JSONDecoder().decode(CommanderSaveData.self, from: raw) {
+            data = decoded
+            postBanner("PRIMARY SAVE CORRUPT — RESTORED BACKUP SNAPSHOT", duration: 5.0)
+        }
     }
 }

@@ -365,7 +365,7 @@ final class SceneController: ObservableObject {
                 combat.resetForSystem(navManager.currentSystem)
                 commander.data.fuelTons = max(0.0, commander.data.fuelTons - fuelSpent)
                 commander.data.currentSystemRawID = destSys.id.rawValue
-                commander.data.systemsVisited += 1
+                commander.recordSystemVisited(destSys.id.rawValue)
                 commander.saveToDisk()
                 playerWorldPos.position = .zero
                 flight.orientation = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
@@ -1158,10 +1158,16 @@ struct SpaceSceneView: View {
                             sceneController.rebuildPlayerShip(hull: newHull, shieldGrade: commander.data.shieldGrade)
                         },
                         onRepairAndRefuel: {
+                            let missingHullPct = max(0.0, sceneController.combat.playerMaxHullHP - sceneController.combat.playerHull) / max(1.0, sceneController.combat.playerMaxHullHP) * 100.0
+                            let fee = commander.serviceRepairAndRefuelCost(missingHullPercent: missingHullPct)
+                            let charged = min(commander.data.credits, fee)
+                            commander.data.credits = max(0, commander.data.credits - charged)
                             sceneController.combat.restorePlayerFull()
                             commander.data.fuelTons = commander.data.maxFuelTons
+                            commander.saveToDisk()
                             CockpitAudioManager.shared.playUIConfirm()
-                            commander.postBanner("HULL REPAIRED & FUEL TANKS TOPPED UP (100%)")
+                            let feeText = charged > 0 ? " (-\(charged.formatted(.number)) CR)" : " (EMERGENCY WAIVER)"
+                            commander.postBanner("HULL REPAIRED & FUEL TOPPED UP\(feeText)")
                         },
                         onLaunchShip: {
                             sceneController.combat.syncPlayerCapacities(hull: commander.activeHull, shieldGrade: commander.data.shieldGrade)
