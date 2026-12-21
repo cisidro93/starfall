@@ -457,16 +457,6 @@ final class NavigationWaypointManager: ObservableObject {
             return String(format: "%.2f km", metres / 1_000.0)
         } else {
             return String(format: "%.0f m", metres)
-    var tone: StarfallTone {
-        switch self {
-        case .station: return .steel
-        case .miningBelt: return .caution
-        case .combatZone: return .alert
-        case .beacon: return .nominal
-        case .planet: return .caution
-        case .moon: return .neutral
-        case .star: return .caution
-        case .jumpTarget: return .steel
         }
     }
 }
