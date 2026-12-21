@@ -1,0 +1,173 @@
+{
+  "ship_kestrel": {
+    "display_name": "SF-1V Kestrel",
+    "role": "Light Multi-Role Scout",
+    "tris": 3064,
+    "size_bytes": 497033,
+    "engine_exit_rk": [
+      0.86,
+      -0.02,
+      2.86
+    ],
+    "hero_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_kestrel_hero.png",
+    "rear_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_kestrel_rear.png"
+  },
+  "ship_viper": {
+    "display_name": "SF-2A Viper",
+    "role": "Heavy Combat Interceptor",
+    "tris": 3276,
+    "size_bytes": 639618,
+    "engine_exit_rk": [
+      0.74,
+      0.0,
+      3.04
+    ],
+    "hero_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_viper_hero.png",
+    "rear_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_viper_rear.png"
+  },
+  "ship_cobra": {
+    "display_name": "SF-4C Cobra",
+    "role": "Multi-Role Cruiser",
+    "tris": 2976,
+    "size_bytes": 618258,
+    "engine_exit_rk": [
+      1.12,
+      0.0,
+      3.0
+    ],
+    "hero_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_cobra_hero.png",
+    "rear_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_cobra_rear.png"
+  },
+  "ship_atlas": {
+    "display_name": "SF-7T Atlas",
+    "role": "Industrial Miner & Heavy Freighter",
+    "tris": 3912,
+    "size_bytes": 671272,
+    "engine_exit_rk": [
+      1.48,
+      -0.04,
+      3.46
+    ],
+    "hero_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_atlas_hero.png",
+    "rear_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_atlas_rear.png"
+  },
+  "ship_astrolabe": {
+    "display_name": "SF-9X Astrolabe",
+    "role": "Command Corvette",
+    "tris": 2856,
+    "size_bytes": 617249,
+    "engine_exit_rk": [
+      1.24,
+      0.02,
+      3.66
+    ],
+    "hero_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_astrolabe_hero.png",
+    "rear_render": "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\ship_renders\\ship_astrolabe_rear.png"
+  },
+  "station_gagarin": {
+    "tris": 2216,
+    "size_bytes": 704551,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\station_gagarin_hero.png",
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\station_gagarin_dock.png"
+    ]
+  },
+  "nav_beacon": {
+    "tris": 552,
+    "size_bytes": 494946,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\nav_beacon_hero.png"
+    ]
+  },
+  "derelict_relay": {
+    "tris": 348,
+    "size_bytes": 541385,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\derelict_relay_hero.png"
+    ]
+  },
+  "loot_canister": {
+    "tris": 424,
+    "size_bytes": 448808,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\loot_canister_hero.png"
+    ]
+  },
+  "asteroid_titanium": {
+    "tris": 1472,
+    "size_bytes": 689036,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\asteroid_titanium_hero.png"
+    ]
+  },
+  "asteroid_crystal": {
+    "tris": 1480,
+    "size_bytes": 362231,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\asteroid_crystal_hero.png"
+    ]
+  },
+  "asteroid_opal": {
+    "tris": 1480,
+    "size_bytes": 362302,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\asteroid_opal_hero.png"
+    ]
+  },
+  "drone_raider": {
+    "tris": 804,
+    "size_bytes": 502618,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\drone_raider_hero.png"
+    ]
+  },
+  "drone_dread": {
+    "tris": 1884,
+    "size_bytes": 547542,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\drone_dread_hero.png"
+    ]
+  },
+  "freighter_hauler": {
+    "tris": 1616,
+    "size_bytes": 709073,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\freighter_hauler_hero.png"
+    ]
+  },
+  "cockpit_canopy": {
+    "tris": 772,
+    "size_bytes": 496443,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\cockpit_canopy_hero.png"
+    ]
+  },
+  "planet_terran": {
+    "tris": 6992,
+    "size_bytes": 543630,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\planet_terran_hero.png"
+    ]
+  },
+  "planet_gas_ringed": {
+    "tris": 4160,
+    "size_bytes": 205485,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\planet_gas_ringed_hero.png"
+    ]
+  },
+  "planet_volcanic": {
+    "tris": 3968,
+    "size_bytes": 653902,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\planet_volcanic_hero.png"
+    ]
+  },
+  "planet_moon": {
+    "tris": 3968,
+    "size_bytes": 363073,
+    "renders": [
+      "C:\\Users\\chris\\.gemini\\antigravity\\brain\\e564b97a-e948-4405-ad02-431f2393716f\\world_renders\\planet_moon_hero.png"
+    ]
+  }
+}

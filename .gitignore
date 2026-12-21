@@ -15,6 +15,12 @@ Package.resolved
 *.ipa
 Payload/
 
+# Blender generated texture cache
+Scripts/blender_assets/_tex_cache/
+Scripts/blender_assets/_renders/
+__pycache__/
+*.pyc
+
 # OS / Editor
 .DS_Store
 Thumbs.db
