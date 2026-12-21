@@ -92,6 +92,7 @@ final class ControllerInputManager: ObservableObject {
 
         if let physical = physicalControllers.first {
             activeController = physical
+            ControllerHapticsManager.shared.attach(controller: physical)
             let vendor = physical.vendorName ?? "Game Controller"
             controllerStatusText = "\(vendor)"
             if let pad = physical.extendedGamepad {
@@ -108,6 +109,7 @@ final class ControllerInputManager: ObservableObject {
             }
         } else {
             activeController = nil
+            ControllerHapticsManager.shared.attach(controller: nil)
             glyphs = ControllerButtonGlyphs()
             controllerStatusText = isUsingVirtualController ? "Holo Touch Flight Sticks" : "Connect Pad (or tap Touch Pad)"
         }

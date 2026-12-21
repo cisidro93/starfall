@@ -86,17 +86,37 @@ final class SceneController: ObservableObject {
         combat.onDroneKilled = { [weak commander] callsign, isBoss in
             commander?.recordPirateKill(callsign: callsign, isBoss: isBoss)
         }
+        combat.onCanScoopCanister = { [weak commander] in
+            guard let commander else { return true }
+            return commander.cargoUsedTons < commander.data.cargoCapacity
+        }
         combat.onCanisterScooped = { [weak commander] commodityID, label, isMiningOre in
             commander?.collectCanister(commodityID: commodityID, label: label, isMiningOre: isMiningOre)
         }
+        combat.onPOIScanned = { [weak commander] poiName, rewardCR in
+            guard let commander else { return }
+            commander.data.credits += rewardCR
+            commander.postBanner("SCAN COMPLETE: \(poiName) • +\(rewardCR.formatted(.number)) CR", duration: 4.5)
+            commander.saveToDisk()
+        }
+        combat.onSubsystemDisabled = { [weak commander] callsign, subName in
+            commander?.postBanner("\(callsign): \(subName) DISABLED!", duration: 3.5)
+        }
         combat.onPlayerDestroyedRescue = { [weak self, weak commander, weak navManager] in
             guard let self, let commander, let navManager else { return }
+            let rebuyCost = min(commander.data.credits, Int(Double(commander.activeHull.priceCR) * 0.05))
+            let lostBounties = commander.data.unclaimedBountiesCR
+            commander.data.credits = max(0, commander.data.credits - rebuyCost)
+            commander.data.unclaimedBountiesCR = 0
+            commander.saveToDisk()
             self.dockAtPrimaryStation(commander: commander, navManager: navManager, bypassSpeedCheck: true)
-            commander.postBanner("EMERGENCY ESCAPE POD RECOVERED • SHIP RESTORED AT \(navManager.primaryStationName.uppercased())", duration: 5.0)
+            let lossNote = rebuyCost > 0 ? " (-\(rebuyCost.formatted(.number)) CR REBUY)" : ""
+            let bNote = lostBounties > 0 ? " • BOUNTIES LOST" : ""
+            commander.postBanner("ESCAPE POD RECOVERED\(lossNote)\(bNote)", duration: 5.5)
         }
 
         // 4. Player starfighter (built from Commander's active Shipyard hull)
-        rebuildPlayerShip(hull: commander.activeHull)
+        rebuildPlayerShip(hull: commander.activeHull, shieldGrade: commander.data.shieldGrade)
 
         // 5. Virtual perspective camera
         cameraEntity.name = "MainVirtualCamera"
@@ -114,17 +134,19 @@ final class SceneController: ObservableObject {
             SolSceneBuilder.applySystemVisuals(to: &currentEnv, system: navManager.currentSystem)
             solEnv = currentEnv
         }
+        combat.resetForSystem(navManager.currentSystem)
 
         applyCameraModeVisibility()
         syncSceneTransforms(dt: 1.0 / 60.0)
     }
 
-    func rebuildPlayerShip(hull: ShipHullCatalogItem) {
+    func rebuildPlayerShip(hull: ShipHullCatalogItem, shieldGrade: Int = 1) {
         builtShip?.root.removeFromParent()
         let newShip = ShipEntityBuilder.makeShip(hullID: hull.id)
         rootEntity.addChild(newShip.root)
         builtShip = newShip
         flight.spec = hull.flightSpec
+        combat.syncPlayerCapacities(hull: hull, shieldGrade: shieldGrade)
         applyCameraModeVisibility()
     }
 
@@ -247,11 +269,11 @@ final class SceneController: ObservableObject {
         autopilotMode = .manual
         flight.velocity = .zero
         flight.angularVelocity = .zero
-        combat.playerShields = 100.0
-        combat.playerHull = 100.0
+        combat.restorePlayerFull()
         commander.dockedStationName = navManager.primaryStationName
         commander.isDocked = true
         CockpitAudioManager.shared.playDockingClamp()
+        ControllerHapticsManager.shared.playDockingClamp()
         commander.postBanner("DOCKING COMPLETE • WELCOME TO \(navManager.primaryStationName.uppercased())")
     }
 
@@ -283,10 +305,13 @@ final class SceneController: ObservableObject {
     func stepFrame(
         deltaTime: TimeInterval,
         input: InputStateComponent,
+        inputManager: ControllerInputManager,
         navManager: NavigationWaypointManager,
         commander: CommanderProfile,
+        isPausedByOverlay: Bool,
         shouldSampleHUD: Bool,
-        onToggleNavMap: () -> Void
+        onToggleNavMap: () -> Void,
+        onTogglePause: () -> Void
     ) -> FlightHUDTelemetry? {
         let clampedDT = min(max(deltaTime, 0.001), 0.1)
         let fdt = Float(clampedDT)
@@ -337,6 +362,7 @@ final class SceneController: ObservableObject {
                     SolSceneBuilder.applySystemVisuals(to: &currentEnv, system: navManager.currentSystem)
                     solEnv = currentEnv
                 }
+                combat.resetForSystem(navManager.currentSystem)
                 commander.data.fuelTons = max(0.0, commander.data.fuelTons - fuelSpent)
                 commander.data.currentSystemRawID = destSys.id.rawValue
                 commander.data.systemsVisited += 1
@@ -347,6 +373,7 @@ final class SceneController: ObservableObject {
                 flight.velocity = flight.forwardVector * 70.0
                 originFrame.updateIfNeeded(playerWorldPosition: .zero)
                 CockpitAudioManager.shared.playHyperspaceBoom()
+                ControllerHapticsManager.shared.playTransitBoom()
                 let extra = (finalDest != nil && finalDest?.id != destSys.id) ? " • RE-PLOT ROUTE TO \(finalDest!.name.uppercased())" : ""
                 commander.postBanner("ARRIVED IN \(destSys.name.uppercased()) (\(navManager.primarySecurityText))\(extra)", duration: 5.0)
                 if navManager.hasPrimaryStation {
@@ -369,23 +396,52 @@ final class SceneController: ObservableObject {
             return shouldSampleHUD ? buildHUDTelemetry(input: input, navManager: navManager, commander: commander) : nil
         }
 
-        if commander.isDocked {
+        if commander.isDocked || isPausedByOverlay {
             CockpitAudioManager.shared.updateFlightAudio(
                 speedFraction: 0.0,
                 throttle: 0.0,
                 isBoosting: false,
-                isDocked: true,
+                isDocked: commander.isDocked,
                 isHyperspace: false,
                 hullID: commander.activeHull.id
             )
             return shouldSampleHUD ? buildHUDTelemetry(input: input, navManager: navManager, commander: commander) : nil
         }
 
+        if input.pauseTriggered {
+            onTogglePause()
+            return nil
+        }
         if input.cameraToggleTriggered {
             toggleCameraMode()
         }
         if input.galaxyMapTriggered {
             onToggleNavMap()
+        }
+        if input.cycleWaypointTriggered {
+            navManager.cycleNextLocalWaypoint()
+            CockpitAudioManager.shared.playUINavTick()
+        }
+        if input.quickDriveOrDockTriggered {
+            let stationDist = solEnv.map { simd_length($0.stationWorldPosition - playerWorldPos.position) } ?? 9_999.0
+            if navManager.hasPrimaryStation && stationDist < 1_500.0 {
+                dockAtPrimaryStation(commander: commander, navManager: navManager)
+            } else {
+                initiateFSDJump(to: navManager.activeWaypoint, commander: commander, navManager: navManager)
+            }
+        }
+        if input.tractorScoopTriggered {
+            let ok = combat.tractorNearestCanister(
+                playerWorldPos: playerWorldPos.position,
+                maxRange: commander.tractorRangeMetres + 180.0
+            )
+            if !ok {
+                CockpitAudioManager.shared.playUICancel()
+                commander.postBanner("NO CANISTER WITHIN TRACTOR RANGE (\(Int(commander.tractorRangeMetres + 180.0)) M)")
+            }
+        }
+        if input.primaryFireHeld || input.secondaryFireHeld {
+            inputManager.deployHardpointsIfNeeded()
         }
         if input.boostTriggered {
             pendingBoostToConsume = true
@@ -426,11 +482,11 @@ final class SceneController: ObservableObject {
                 targetAssistDir = flight.orientation.inverse.act(unitW)
             }
         case .orbit500m(_, let centerPos):
-            orbitPhaseAngle += fdt * 0.25
+            orbitPhaseAngle += fdt * 0.16
             let orbitPt = centerPos + SIMD3<Double>(
-                Double(cos(orbitPhaseAngle)) * 220.0,
-                15.0,
-                Double(sin(orbitPhaseAngle)) * 220.0
+                Double(cos(orbitPhaseAngle)) * 500.0,
+                25.0,
+                Double(sin(orbitPhaseAngle)) * 500.0
             )
             let delta = orbitPt - playerWorldPos.position
             let dist = max(1.0, simd_length(delta))
@@ -459,6 +515,7 @@ final class SceneController: ObservableObject {
             )
             if ignited {
                 CockpitAudioManager.shared.playBoostSurge()
+                ControllerHapticsManager.shared.playBoostIgnition()
             }
             pendingBoostToConsume = false
             fixedAccumulator -= FlightPhysics.fixedTimeStep
@@ -537,7 +594,7 @@ final class SceneController: ObservableObject {
             ship.rightPlume.scale = plumeScale
         }
 
-        for child in rootEntity.children where child !== builtShip?.root {
+        for child in rootEntity.children where child !== builtShip?.root && !child.name.hasPrefix("LootCanister_") {
             if let wp = child.components[WorldPositionComponent.self] {
                 child.position = originFrame.localPosition(for: wp.position)
             }
@@ -861,8 +918,8 @@ final class SceneController: ObservableObject {
             showHitMarker: combat.hitMarkerTimer > 0.0,
             showShieldHitFlash: combat.playerShieldHitTimer > 0.0,
             totalKills: commander.data.totalKills,
-            playerShields: combat.playerShields,
-            playerHull: combat.playerHull,
+            playerShields: combat.playerMaxShieldHP > 0 ? (combat.playerShields / combat.playerMaxShieldHP) * 100.0 : 0.0,
+            playerHull: combat.playerMaxHullHP > 0 ? (combat.playerHull / combat.playerMaxHullHP) * 100.0 : 0.0,
             weaponCapacitor: combat.weaponCapacitor,
             sysPips: combat.distributor.sysPips,
             engPips: combat.distributor.engPips,
@@ -886,13 +943,19 @@ final class SceneController: ObservableObject {
 struct SpaceSceneView: View {
     @StateObject private var metrics = DebugMetrics()
     @StateObject private var inputManager = ControllerInputManager()
+    @StateObject private var menuBridge = MenuControllerBridge()
     @StateObject private var sceneController = SceneController()
     @StateObject private var navManager = NavigationWaypointManager()
     @StateObject private var commander = CommanderProfile()
 
     @State private var showHoloNavMap = false
+    @State private var showPauseMenu = false
     @State private var showTuningDrawer = false
     @State private var minimalHUDMode = false
+
+    private var isModalActive: Bool {
+        commander.isDocked || showHoloNavMap || showPauseMenu
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -904,25 +967,42 @@ struct SpaceSceneView: View {
 
                     let metricsRef = metrics
                     let inputRef = inputManager
+                    let menuRef = menuBridge
                     let controllerRef = sceneController
                     let navRef = navManager
                     let cmdrRef = commander
 
                     controllerRef.updateSubscription = content.subscribe(to: SceneEvents.Update.self) { event in
                         MainActor.assumeIsolated {
+                            let overlayOpen = cmdrRef.isDocked || showHoloNavMap || showPauseMenu
+                            if overlayOpen {
+                                inputRef.clearTouchFiring()
+                                menuRef.poll(controller: inputRef.activeController)
+                            }
                             let currentInput = inputRef.pollTick(deltaTime: event.deltaTime)
                             var toggledMap = false
+                            var toggledPause = false
                             let sampleHUD = metricsRef.shouldSampleHUD(deltaTime: event.deltaTime)
                             let latestHUD = controllerRef.stepFrame(
                                 deltaTime: event.deltaTime,
                                 input: currentInput,
+                                inputManager: inputRef,
                                 navManager: navRef,
                                 commander: cmdrRef,
+                                isPausedByOverlay: showHoloNavMap || showPauseMenu,
                                 shouldSampleHUD: sampleHUD,
-                                onToggleNavMap: { toggledMap = true }
+                                onToggleNavMap: { toggledMap = true },
+                                onTogglePause: { toggledPause = true }
                             )
                             if toggledMap {
+                                inputRef.clearTouchFiring()
+                                menuRef.resetEdgeState()
                                 showHoloNavMap.toggle()
+                            }
+                            if toggledPause {
+                                inputRef.clearTouchFiring()
+                                menuRef.resetEdgeState()
+                                showPauseMenu.toggle()
                             }
                             metricsRef.recordFrame(
                                 deltaTime: event.deltaTime,
@@ -994,17 +1074,19 @@ struct SpaceSceneView: View {
                     }
                 )
 
-                if inputManager.isUsingVirtualController && !commander.isDocked && !showHoloNavMap {
+                if inputManager.isUsingVirtualController && !isModalActive {
                     HoloTouchFlightSticksOverlay(inputManager: inputManager)
                 }
 
-                DebugOverlayView(
-                    metrics: metrics,
-                    inputManager: inputManager,
-                    showSolSheet: $showHoloNavMap
-                )
-                .padding(.top, 12)
-                .padding(.leading, 16)
+                if metrics.isVisible {
+                    DebugOverlayView(
+                        metrics: metrics,
+                        inputManager: inputManager,
+                        showSolSheet: $showHoloNavMap
+                    )
+                    .padding(.top, 12)
+                    .padding(.leading, 16)
+                }
 
                 if showTuningDrawer {
                     HStack {
@@ -1045,21 +1127,44 @@ struct SpaceSceneView: View {
                     .transition(.opacity)
                 }
 
+                if showPauseMenu {
+                    PauseOverlayView(
+                        menuBridge: menuBridge,
+                        debugMetrics: metrics,
+                        systemName: navManager.currentSystem.name,
+                        hullName: commander.activeHull.name,
+                        credits: commander.data.credits,
+                        onResume: { showPauseMenu = false },
+                        onOpenConsole: {
+                            showPauseMenu = false
+                            showTuningDrawer = true
+                        },
+                        onToggleDebug: { metrics.isVisible.toggle() },
+                        onSaveCommander: {
+                            commander.saveToDisk()
+                            commander.postBanner("COMMANDER SAVE WRITTEN TO DEVICE STORAGE")
+                            showPauseMenu = false
+                        }
+                    )
+                    .transition(.opacity)
+                }
+
                 if commander.isDocked {
                     StarportServicesView(
                         commander: commander,
                         navManager: navManager,
+                        menuBridge: menuBridge,
                         onShipChanged: { newHull in
-                            sceneController.rebuildPlayerShip(hull: newHull)
+                            sceneController.rebuildPlayerShip(hull: newHull, shieldGrade: commander.data.shieldGrade)
                         },
                         onRepairAndRefuel: {
-                            sceneController.combat.playerShields = 100.0
-                            sceneController.combat.playerHull = 100.0
+                            sceneController.combat.restorePlayerFull()
                             commander.data.fuelTons = commander.data.maxFuelTons
                             CockpitAudioManager.shared.playUIConfirm()
                             commander.postBanner("HULL REPAIRED & FUEL TANKS TOPPED UP (100%)")
                         },
                         onLaunchShip: {
+                            sceneController.combat.syncPlayerCapacities(hull: commander.activeHull, shieldGrade: commander.data.shieldGrade)
                             sceneController.launchFromStation(commander: commander)
                         }
                     )

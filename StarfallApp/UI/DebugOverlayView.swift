@@ -11,6 +11,7 @@ final class DebugMetrics: ObservableObject {
     @Published var memoryText: String = "-- MB"
     @Published var thermalText: String = "Nominal"
     @Published var isWithinFrameBudget: Bool = true
+    @Published var isVisible: Bool = false
     @Published var isExpanded: Bool = false
     @Published var hud = FlightHUDTelemetry()
 

@@ -46,6 +46,7 @@ enum StarportFocusRegion: Equatable, Sendable {
 struct StarportServicesView: View {
     @ObservedObject var commander: CommanderProfile
     @ObservedObject var navManager: NavigationWaypointManager
+    @ObservedObject var menuBridge: MenuControllerBridge
     let onShipChanged: (ShipHullCatalogItem) -> Void
     let onRepairAndRefuel: () -> Void
     let onLaunchShip: () -> Void
@@ -90,6 +91,9 @@ struct StarportServicesView: View {
         .onChange(of: focusedRowIndex) { _, _ in CockpitAudioManager.shared.playUINavTick() }
         .onChange(of: focusedSubAction) { _, _ in CockpitAudioManager.shared.playUINavTick() }
         .onChange(of: focusedHangarAction) { _, _ in CockpitAudioManager.shared.playUINavTick() }
+        .onChange(of: menuBridge.actionTick) { _, _ in
+            handleMenuBridgeAction(menuBridge.lastAction)
+        }
         .modifier(
             StarportKeyNavigationModifier(
                 onPrevTab: { switchTab(by: -1) },
@@ -253,6 +257,20 @@ struct StarportServicesView: View {
             onLaunchShip()
         } else {
             focusRegion = .tabs
+        }
+    }
+
+    private func handleMenuBridgeAction(_ action: MenuControllerAction?) {
+        switch action {
+        case .prevTab: switchTab(by: -1)
+        case .nextTab: switchTab(by: 1)
+        case .up: moveVertical(by: -1)
+        case .down: moveVertical(by: 1)
+        case .left: moveHorizontal(by: -1)
+        case .right: moveHorizontal(by: 1)
+        case .confirm: executeFocusedAction()
+        case .cancel: handleCancelAction()
+        case .togglePause, .none: break
         }
     }
 }

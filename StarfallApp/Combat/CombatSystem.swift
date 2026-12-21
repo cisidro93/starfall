@@ -122,6 +122,12 @@ final class CombatDroneInstance {
     var respawnTimer: Float = 0.0
     var aiClock: Float = 0.0
     var attackCooldown: Float = 2.0
+    var evadeTimer: Float = 0.0
+    var strafeTimer: Float = 0.0
+    var thrusterHP: Float = 100.0
+    var shieldEmitterHP: Float = 100.0
+    var weaponEmitterHP: Float = 100.0
+    var notifiedDisabledFlags: Int = 0
 
     static let subsystems = [
         "CHASSIS / HULL",
@@ -258,21 +264,65 @@ final class CombatSystemManager {
     var selectedSubsystemIndex: Int = 0
     var distributor = PowerDistributorState()
 
-    // Player combat stats
+    // Player combat stats (linear HP scaling; zero quadratic regen/mitigation compounding)
+    var playerMaxShieldHP: Float = 100.0
+    var playerMaxHullHP: Float = 100.0
     var playerShields: Float = 100.0
     var playerHull: Float = 100.0
+    var shieldRegenDelayRemaining: Float = 0.0
+    var wasShieldOnline: Bool = true
     var playerShieldHitTimer: Float = 0.0
     var weaponCapacitor: Float = 100.0
+    var weaponHeat: Float = 0.0
+    var isWeaponOverheated: Bool = false
+    var cannonAmmo: Int = 60
+    var cannonMaxAmmo: Int = 60
+    var cannonReloadTimer: Float = 0.0
+    var lastHitWasShield: Bool = true
     var laserVisualTimer: Float = 0.0
     var cannonVisualTimer: Float = 0.0
     var cannonCooldown: Float = 0.0
     var hitMarkerTimer: Float = 0.0
     var totalKills: Int = 0
 
-    // Callbacks into CommanderProfile
+    // Living-world security & POI scan state
+    var authorityActive: Bool = true
+    var authorityFireCooldown: Float = 1.6
+    var navBeaconScanProgress: Float = 0.0
+    var derelictScanProgress: Float = 0.0
+    var scannedNavBeacon: Bool = false
+    var scannedDerelict: Bool = false
+    private weak var sceneRootRef: Entity?
+
+    // Callbacks into CommanderProfile / SceneController
     var onDroneKilled: ((String, Bool) -> Void)?
+    var onCanScoopCanister: (() -> Bool)?
     var onCanisterScooped: ((String, String, Bool) -> Void)?
     var onPlayerDestroyedRescue: (() -> Void)?
+    var onPOIScanned: ((String, Int) -> Void)?
+    var onSubsystemDisabled: ((String, String) -> Void)?
+
+    func syncPlayerCapacities(hull: ShipHullCatalogItem, shieldGrade: Int) {
+        let newMaxShield = hull.baseShieldHP * (1.0 + Float(max(1, shieldGrade) - 1) * 0.25)
+        let newMaxHull = hull.baseHullHP
+        let shieldFrac = playerMaxShieldHP > 0 ? min(1.0, max(0.0, playerShields / playerMaxShieldHP)) : 1.0
+        let hullFrac = playerMaxHullHP > 0 ? min(1.0, max(0.0, playerHull / playerMaxHullHP)) : 1.0
+        playerMaxShieldHP = newMaxShield
+        playerMaxHullHP = newMaxHull
+        playerShields = max(0.0, min(newMaxShield, newMaxShield * shieldFrac))
+        playerHull = max(1.0, min(newMaxHull, newMaxHull * hullFrac))
+    }
+
+    func restorePlayerFull() {
+        playerShields = playerMaxShieldHP
+        playerHull = playerMaxHullHP
+        shieldRegenDelayRemaining = 0.0
+        wasShieldOnline = true
+        weaponHeat = 0.0
+        isWeaponOverheated = false
+        cannonAmmo = cannonMaxAmmo
+        cannonReloadTimer = 0.0
+    }
 
     // Visual tracer entities attached to root
     private var leftLaserBeam: ModelEntity?
@@ -288,6 +338,7 @@ final class CombatSystemManager {
 
     func setupCombatEntities(into root: Entity) {
         guard drones.isEmpty else { return }
+        sceneRootRef = root
 
         let patrolCenter = SIMD3<Double>(-220.0, 45.0, -480.0)
         let ussCenter = SIMD3<Double>(-420.0, 130.0, -380.0)
@@ -393,8 +444,61 @@ final class CombatSystemManager {
         }
     }
 
+    /// Resets and scales local drones, Authority escort, asteroids, salvage & POI scans on system arrival.
+    func resetForSystem(_ system: StarSystem) {
+        let security = system.settlement?.security
+        let isHighSec = (security == .high)
+        let isLowOrLawless = (security == .low || security == nil)
+        let activeRaiderCount: Int = isHighSec ? 2 : (isLowOrLawless ? 3 : 3)
+        authorityActive = (system.settlement != nil && !isLowOrLawless)
+        if let auth = friendlyShips.first(where: { $0.id == "friendly_auth_1" }) {
+            auth.rootEntity.isEnabled = authorityActive
+        }
+
+        for (idx, drone) in drones.enumerated() {
+            drone.thrusterHP = 100.0
+            drone.shieldEmitterHP = 100.0
+            drone.weaponEmitterHP = 100.0
+            drone.notifiedDisabledFlags = 0
+            drone.evadeTimer = 0.0
+            drone.strafeTimer = 0.0
+            drone.shields = 100.0
+            drone.hull = 100.0
+            drone.attackCooldown = 1.6
+            if !drone.isBoss && idx >= activeRaiderCount {
+                drone.state = .destroyed
+                drone.respawnTimer = 999_999.0
+                drone.rootEntity.isEnabled = false
+            } else {
+                drone.state = .orbitPatrol
+                drone.respawnTimer = 0.0
+                drone.rootEntity.isEnabled = true
+            }
+        }
+        lockedDroneIndex = drones.firstIndex(where: { $0.isAlive })
+        lockedAsteroidIndex = nil
+
+        for ast in asteroids {
+            ast.integrity = 100.0
+            ast.droppedHalfCanister = false
+            ast.respawnTimer = 0.0
+            ast.rootEntity.isEnabled = true
+        }
+        for can in canisters {
+            can.isActive = false
+            can.rootEntity.isEnabled = false
+        }
+        scannedNavBeacon = false
+        scannedDerelict = false
+        navBeaconScanProgress = 0.0
+        derelictScanProgress = 0.0
+
+        spawnCanister(at: SIMD3<Double>(465.0, -68.0, -540.0), commodityID: "salvage_core", label: "Ancient Salvage Core", isMiningOre: false)
+        spawnCanister(at: SIMD3<Double>(-405.0, 122.0, -365.0), commodityID: "salvage_core", label: "Ancient Salvage Core", isMiningOre: false)
+    }
+
     private func setupLootCanisterPool(into root: Entity) {
-        for i in 0..<8 {
+        for i in 0..<18 {
             let entity = CombatEntityBuilder.makeCanisterEntity(name: "LootCanister_\(i)")
             entity.isEnabled = false
             root.addChild(entity)
@@ -474,8 +578,7 @@ final class CombatSystemManager {
     }
 
     func spawnCanister(at position: SIMD3<Double>, commodityID: String, label: String, isMiningOre: Bool) {
-        let slot = canisters.first(where: { !$0.isActive }) ?? canisters.first
-        guard let can = slot else { return }
+        guard let can = canisters.first(where: { !$0.isActive }) else { return }
         can.commodityID = commodityID
         can.label = label
         can.isMiningOre = isMiningOre
@@ -485,7 +588,7 @@ final class CombatSystemManager {
         can.rootEntity.components.set(WorldPositionComponent(position))
     }
 
-    /// Manually tractor-scoops the nearest active canister within extended range (triggered from the EVE Overview).
+    /// Manually tractor-scoops the nearest active canister within extended range (only removes if hold accepts it).
     func tractorNearestCanister(playerWorldPos: SIMD3<Double>, maxRange: Double) -> Bool {
         var bestCan: LootCanisterInstance?
         var bestDist = maxRange
@@ -497,6 +600,10 @@ final class CombatSystemManager {
             }
         }
         guard let target = bestCan else { return false }
+        guard onCanScoopCanister?() ?? true else {
+            onCanisterScooped?(target.commodityID, target.label, target.isMiningOre)
+            return false
+        }
         target.isActive = false
         target.rootEntity.isEnabled = false
         onCanisterScooped?(target.commodityID, target.label, target.isMiningOre)
@@ -531,11 +638,11 @@ final class CombatSystemManager {
         shieldBonusMultiplier: Float = 1.0,
         tractorRangeMetres: Double = 140.0
     ) {
-        // 1. Handle Power Distributor D-pad triggers
-        if input.pipSYS { distributor.allocateSYS() }
-        if input.pipENG { distributor.allocateENG() }
-        if input.pipWEP { distributor.allocateWEP() }
-        if input.pipReset { distributor.reset() }
+        // 1. Handle Power Distributor D-pad triggers + audio ticks
+        if input.pipSYS { distributor.allocateSYS(); CockpitAudioManager.shared.playPipTick(step: distributor.sysPips - 1) }
+        if input.pipENG { distributor.allocateENG(); CockpitAudioManager.shared.playPipTick(step: distributor.engPips - 1) }
+        if input.pipWEP { distributor.allocateWEP(); CockpitAudioManager.shared.playPipTick(step: distributor.wepPips - 1) }
+        if input.pipReset { distributor.reset(); CockpitAudioManager.shared.playPipTick(step: 1) }
 
         // 2. Handle Target Lock [X] & Subsystem Cycle [LB + X]
         if input.targetAheadTriggered {
@@ -554,10 +661,33 @@ final class CombatSystemManager {
             }
         }
 
-        // 3. Recharge player shields & weapon capacitor via SYS and WEP pips
+        // 3. Recharge player shields (with post-hit delay), cool weapon heat, reload cannons & recharge WEP cap
         playerShieldHitTimer = max(0.0, playerShieldHitTimer - dt)
-        playerShields = min(100.0, playerShields + 4.5 * distributor.shieldRegenMultiplier * shieldBonusMultiplier * dt)
-        weaponCapacitor = min(100.0, weaponCapacitor + 16.5 * distributor.weaponRechargeMultiplier * dt)
+        shieldRegenDelayRemaining = max(0.0, shieldRegenDelayRemaining - dt)
+        if shieldRegenDelayRemaining <= 0.0 && playerShields < playerMaxShieldHP {
+            let regenRate = 5.2 * distributor.shieldRegenMultiplier * (playerMaxShieldHP / 100.0)
+            playerShields = min(playerMaxShieldHP, playerShields + regenRate * dt)
+            if !wasShieldOnline && playerShields >= playerMaxShieldHP {
+                wasShieldOnline = true
+                CockpitAudioManager.shared.playShieldOnline()
+            }
+        }
+        weaponCapacitor = min(100.0, weaponCapacitor + 14.5 * distributor.weaponRechargeMultiplier * dt)
+        weaponHeat = max(0.0, weaponHeat - 22.0 * dt)
+        if isWeaponOverheated && weaponHeat < 70.0 {
+            isWeaponOverheated = false
+            CockpitAudioManager.shared.playAvionicsToggle(enabled: true)
+        }
+        if cannonReloadTimer > 0.0 {
+            cannonReloadTimer = max(0.0, cannonReloadTimer - dt)
+            if cannonReloadTimer <= 0.0 {
+                cannonAmmo = cannonMaxAmmo
+                CockpitAudioManager.shared.playAvionicsToggle(enabled: true)
+            }
+        }
+
+        // 3b. Proximity POI Scan (Nav Beacon & Derelict Relay Hulk)
+        stepPOIScans(dt: dt, playerWorldPos: playerWorldPos)
 
         // 4. Step AI drones (including enemy return fire!)
         enemyLaserTimer = max(0.0, enemyLaserTimer - dt)
@@ -599,14 +729,16 @@ final class CombatSystemManager {
             let dist = simd_length(delta)
 
             if dist <= tractorRangeMetres {
-                // Pull canister toward ship with magnetic tractor beam
                 let pullSpeed = max(55.0, Double(tractorRangeMetres) * 0.65)
                 let stepDist = min(dist, pullSpeed * Double(dt))
                 if dist < 16.0 {
-                    can.isActive = false
-                    can.rootEntity.isEnabled = false
-                    onCanisterScooped?(can.commodityID, can.label, can.isMiningOre)
-                    continue
+                    if onCanScoopCanister?() ?? true {
+                        can.isActive = false
+                        can.rootEntity.isEnabled = false
+                        onCanisterScooped?(can.commodityID, can.label, can.isMiningOre)
+                        continue
+                    }
+                    // Cargo hold full — leave canister floating intact in space
                 } else {
                     let dir = delta / max(1.0, dist)
                     can.worldPosition += dir * stepDist
@@ -620,8 +752,9 @@ final class CombatSystemManager {
             can.rootEntity.orientation = simd_quatf(angle: can.bobPhase * 0.8, axis: SIMD3<Float>(0, 1, 0))
         }
 
-        // 7. Step Friendly Traffic (Authority Enforcer, Trade Convoy, Mining Barge)
-        for ship in friendlyShips {
+        // 7. Step Friendly Traffic (Authority Enforcer engages nearby pirates in Med/High Sec!)
+        authorityFireCooldown = max(0.0, authorityFireCooldown - dt)
+        for ship in friendlyShips where ship.rootEntity.isEnabled {
             let dest = ship.headingToB ? ship.pointB : ship.pointA
             let delta = dest - ship.worldPosition
             let dist = simd_length(delta)
@@ -635,177 +768,237 @@ final class CombatSystemManager {
             }
             ship.rootEntity.components.set(WorldPositionComponent(ship.worldPosition))
             ship.rootEntity.position = originFrame.localPosition(for: ship.worldPosition)
+
+            if ship.id == "friendly_auth_1" && authorityActive && authorityFireCooldown <= 0.0 {
+                if let targetIdx = drones.firstIndex(where: { $0.isAlive && simd_length($0.worldPosition - ship.worldPosition) < 480.0 }) {
+                    authorityFireCooldown = 1.6
+                    applyDamage(to: drones[targetIdx], index: targetIdx, shieldDmg: 10.0, hullDmg: 8.0, playerWorldPos: playerWorldPos, preserveLock: true)
+                }
+            }
         }
 
-        // 8. Handle Player Weapons with Gimbal Auto-Convergence (Drones & Mineable Asteroids)
+        // 8. Handle Player Weapons (Fixed-ish 10° Pulse Lasers + 18° Gimbal Multi-Cannons with heat & ammo)
         cannonCooldown = max(0.0, cannonCooldown - dt)
         hitMarkerTimer = max(0.0, hitMarkerTimer - dt)
 
         let playerLocal = originFrame.localPosition(for: playerWorldPos)
+        let laserHit = findBestTarget(forward: forwardFloat, playerWorldPos: playerWorldPos, minDot: 0.984, droneRange: 1_150.0, astRange: 850.0)
+        let cannonHit = findBestTarget(forward: forwardFloat, playerWorldPos: playerWorldPos, minDot: 0.951, droneRange: 1_050.0, astRange: 760.0)
 
-        var gimbalAimDir = forwardFloat
-        var gimbalDroneIndex: Int?
-        var gimbalAsteroidIndex: Int?
-        var bestDot: Float = 0.925 // ~22° gimbal cone
+        // Primary Fire (RT): Tight-cone Pulse Lasers (shield strip & thermal mining)
+        if input.primaryFireHeld {
+            if !isWeaponOverheated && weaponCapacitor >= 2.5 {
+                weaponCapacitor = max(0.0, weaponCapacitor - 22.0 * dt)
+                weaponHeat = min(100.0, weaponHeat + 28.0 * dt)
+                if weaponHeat >= 100.0 { isWeaponOverheated = true }
+                laserVisualTimer = 0.06
+                CockpitAudioManager.shared.playLaserPulse()
+                ControllerHapticsManager.shared.playLaserPulse()
 
-        for (idx, drone) in drones.enumerated() where drone.isAlive {
-            let deltaD = drone.worldPosition - playerWorldPos
-            let dist = Float(simd_length(deltaD))
-            guard dist < 1_150.0 && dist > 1.0 else { continue }
-            let dirToDrone = SIMD3<Float>(Float(deltaD.x), Float(deltaD.y), Float(deltaD.z)) / dist
-            let dot = simd_dot(forwardFloat, dirToDrone)
-            let bonus: Float = (lockedDroneIndex == idx) ? 0.04 : 0.0
-            if dot + bonus > bestDot {
-                bestDot = dot + bonus
-                gimbalAimDir = dirToDrone
-                gimbalDroneIndex = idx
-                gimbalAsteroidIndex = nil
-            }
-        }
+                let aimDir = laserHit.dir
+                let beamOrient = simd_quatf(from: SIMD3<Float>(0, 0, -1), to: aimDir)
+                let leftWingOrigin = playerLocal + playerOrientation.act(SIMD3<Float>(-2.1, -0.2, -2.0))
+                let rightWingOrigin = playerLocal + playerOrientation.act(SIMD3<Float>(2.1, -0.2, -2.0))
+                leftLaserBeam?.position = leftWingOrigin + aimDir * 120.0
+                leftLaserBeam?.orientation = beamOrient
+                leftLaserBeam?.isEnabled = true
+                rightLaserBeam?.position = rightWingOrigin + aimDir * 120.0
+                rightLaserBeam?.orientation = beamOrient
+                rightLaserBeam?.isEnabled = true
 
-        if gimbalDroneIndex == nil {
-            for (idx, ast) in asteroids.enumerated() where ast.isIntact {
-                let deltaA = ast.worldPosition - playerWorldPos
-                let dist = Float(simd_length(deltaA))
-                guard dist < 850.0 && dist > 1.0 else { continue }
-                let dirToAst = SIMD3<Float>(Float(deltaA.x), Float(deltaA.y), Float(deltaA.z)) / dist
-                let dot = simd_dot(forwardFloat, dirToAst)
-                if dot > bestDot {
-                    bestDot = dot
-                    gimbalAimDir = dirToAst
-                    gimbalAsteroidIndex = idx
+                if let hitIdx = laserHit.droneIndex {
+                    applyDamage(to: drones[hitIdx], index: hitIdx, shieldDmg: 58.0 * weaponDamageMultiplier * dt, hullDmg: 26.0 * weaponDamageMultiplier * dt, playerWorldPos: playerWorldPos, preserveLock: true)
+                } else if let astIdx = laserHit.asteroidIndex {
+                    applyMiningLaser(to: asteroids[astIdx], index: astIdx, damage: 52.0 * weaponDamageMultiplier * dt, preserveLock: true)
                 }
-            }
-        }
-
-        let beamOrient = simd_quatf(from: SIMD3<Float>(0, 0, -1), to: gimbalAimDir)
-
-        // Primary Fire (RT): Gimbal-Assisted Dual Pulse Lasers (Combat & Thermal Mining)
-        if input.primaryFireHeld && weaponCapacitor >= 2.5 {
-            weaponCapacitor = max(0.0, weaponCapacitor - 17.0 * dt)
-            laserVisualTimer = 0.06
-            CockpitAudioManager.shared.playLaserPulse()
-
-            let leftWingOrigin = playerLocal + playerOrientation.act(SIMD3<Float>(-2.1, -0.2, -2.0))
-            let rightWingOrigin = playerLocal + playerOrientation.act(SIMD3<Float>(2.1, -0.2, -2.0))
-            leftLaserBeam?.position = leftWingOrigin + gimbalAimDir * 120.0
-            leftLaserBeam?.orientation = beamOrient
-            leftLaserBeam?.isEnabled = true
-            rightLaserBeam?.position = rightWingOrigin + gimbalAimDir * 120.0
-            rightLaserBeam?.orientation = beamOrient
-            rightLaserBeam?.isEnabled = true
-
-            if let hitIdx = gimbalDroneIndex {
-                applyDamage(
-                    to: drones[hitIdx],
-                    index: hitIdx,
-                    shieldDmg: 72.0 * weaponDamageMultiplier * dt,
-                    hullDmg: 38.0 * weaponDamageMultiplier * dt
-                )
-            } else if let astIdx = gimbalAsteroidIndex {
-                applyMiningLaser(to: asteroids[astIdx], index: astIdx, damage: 46.0 * weaponDamageMultiplier * dt)
+            } else {
+                CockpitAudioManager.shared.playWeaponDryClick()
+                laserVisualTimer = max(0.0, laserVisualTimer - dt)
+                if laserVisualTimer <= 0.0 { leftLaserBeam?.isEnabled = false; rightLaserBeam?.isEnabled = false }
             }
         } else {
             laserVisualTimer = max(0.0, laserVisualTimer - dt)
-            if laserVisualTimer <= 0.0 {
-                leftLaserBeam?.isEnabled = false
-                rightLaserBeam?.isEnabled = false
-            }
+            if laserVisualTimer <= 0.0 { leftLaserBeam?.isEnabled = false; rightLaserBeam?.isEnabled = false }
         }
 
-        // Secondary Fire (LT): Gimballed Multi-Cannons
-        if input.secondaryFireHeld && weaponCapacitor >= 2.0 {
-            weaponCapacitor = max(0.0, weaponCapacitor - 9.5 * dt)
-            cannonVisualTimer = 0.05
+        // Secondary Fire (LT): Gimballed Multi-Cannons (hull shredder, 60-round mag with auto-reload)
+        if input.secondaryFireHeld {
+            if cannonReloadTimer <= 0.0 && cannonAmmo > 0 && weaponCapacitor >= 2.0 {
+                let aimDir = cannonHit.dir
+                cannonVisualTimer = 0.05
+                let tracerDist: Float = 38.0 + Float((Int(cannonCooldown * 1000) % 85))
+                cannonTracerBolt?.position = playerLocal + aimDir * tracerDist
+                cannonTracerBolt?.isEnabled = true
 
-            let tracerDist: Float = 38.0 + Float((Int(cannonCooldown * 1000) % 85))
-            cannonTracerBolt?.position = playerLocal + gimbalAimDir * tracerDist
-            cannonTracerBolt?.isEnabled = true
+                if cannonCooldown <= 0.0 {
+                    cannonCooldown = 0.115
+                    weaponCapacitor = max(0.0, weaponCapacitor - 1.4)
+                    cannonAmmo = max(0, cannonAmmo - 1)
+                    if cannonAmmo == 0 { cannonReloadTimer = 2.2 }
+                    CockpitAudioManager.shared.playCannonBurst()
+                    ControllerHapticsManager.shared.playCannonThump()
+                    lightImpact.impactOccurred(intensity: 0.65)
 
-            if cannonCooldown <= 0.0 {
-                cannonCooldown = 0.11
-                CockpitAudioManager.shared.playCannonBurst()
-                lightImpact.impactOccurred(intensity: 0.65)
-
-                if let hitIdx = gimbalDroneIndex {
-                    applyDamage(
-                        to: drones[hitIdx],
-                        index: hitIdx,
-                        shieldDmg: 6.5 * weaponDamageMultiplier,
-                        hullDmg: 15.5 * weaponDamageMultiplier
-                    )
-                } else if let astIdx = gimbalAsteroidIndex {
-                    applyMiningLaser(to: asteroids[astIdx], index: astIdx, damage: 7.5 * weaponDamageMultiplier)
+                    if let hitIdx = cannonHit.droneIndex {
+                        applyDamage(to: drones[hitIdx], index: hitIdx, shieldDmg: 2.8 * weaponDamageMultiplier, hullDmg: 9.0 * weaponDamageMultiplier, playerWorldPos: playerWorldPos, preserveLock: true)
+                    } else if let astIdx = cannonHit.asteroidIndex {
+                        applyMiningLaser(to: asteroids[astIdx], index: astIdx, damage: 2.6 * weaponDamageMultiplier, preserveLock: true)
+                    }
                 }
+            } else {
+                CockpitAudioManager.shared.playWeaponDryClick()
+                cannonVisualTimer = max(0.0, cannonVisualTimer - dt)
+                if cannonVisualTimer <= 0.0 { cannonTracerBolt?.isEnabled = false }
             }
         } else {
             cannonVisualTimer = max(0.0, cannonVisualTimer - dt)
-            if cannonVisualTimer <= 0.0 {
-                cannonTracerBolt?.isEnabled = false
+            if cannonVisualTimer <= 0.0 { cannonTracerBolt?.isEnabled = false }
+        }
+    }
+
+    private func findBestTarget(forward: SIMD3<Float>, playerWorldPos: SIMD3<Double>, minDot: Float, droneRange: Float, astRange: Float) -> (dir: SIMD3<Float>, droneIndex: Int?, asteroidIndex: Int?) {
+        var bestDir = forward
+        var bestDrone: Int?
+        var bestAst: Int?
+        var bestDot = minDot
+        for (idx, drone) in drones.enumerated() where drone.isAlive {
+            let delta = drone.worldPosition - playerWorldPos
+            let dist = Float(simd_length(delta))
+            guard dist < droneRange && dist > 1.0 else { continue }
+            let dir = SIMD3<Float>(Float(delta.x), Float(delta.y), Float(delta.z)) / dist
+            let score = simd_dot(forward, dir) + (lockedDroneIndex == idx ? 0.035 : 0.0)
+            if score > bestDot {
+                bestDot = score
+                bestDir = dir
+                bestDrone = idx
+                bestAst = nil
+            }
+        }
+        if bestDrone == nil {
+            for (idx, ast) in asteroids.enumerated() where ast.isIntact {
+                let delta = ast.worldPosition - playerWorldPos
+                let dist = Float(simd_length(delta))
+                guard dist < astRange && dist > 1.0 else { continue }
+                let dir = SIMD3<Float>(Float(delta.x), Float(delta.y), Float(delta.z)) / dist
+                let score = simd_dot(forward, dir) + (lockedAsteroidIndex == idx ? 0.03 : 0.0)
+                if score > bestDot {
+                    bestDot = score
+                    bestDir = dir
+                    bestAst = idx
+                }
+            }
+        }
+        return (bestDir, bestDrone, bestAst)
+    }
+
+    private func stepPOIScans(dt: Float, playerWorldPos: SIMD3<Double>) {
+        if !scannedNavBeacon {
+            let d = simd_length(SIMD3<Double>(140.0, 110.0, -320.0) - playerWorldPos)
+            if d < 220.0 {
+                navBeaconScanProgress += dt
+                if navBeaconScanProgress >= 2.5 {
+                    scannedNavBeacon = true
+                    CockpitAudioManager.shared.playTargetLock()
+                    onPOIScanned?("NAV BEACON TELEMETRY", 4_500)
+                }
+            }
+        }
+        if !scannedDerelict {
+            let d = simd_length(SIMD3<Double>(480.0, -75.0, -560.0) - playerWorldPos)
+            if d < 220.0 {
+                derelictScanProgress += dt
+                if derelictScanProgress >= 2.5 {
+                    scannedDerelict = true
+                    CockpitAudioManager.shared.playTargetLock()
+                    onPOIScanned?("DERELICT RELAY BLACK BOX", 6_500)
+                }
             }
         }
     }
 
-    private func applyDamage(to drone: CombatDroneInstance, index: Int, shieldDmg: Float, hullDmg: Float) {
+    private func applyDamage(to drone: CombatDroneInstance, index: Int, shieldDmg: Float, hullDmg: Float, playerWorldPos: SIMD3<Double>, preserveLock: Bool) {
         hitMarkerTimer = 0.18
-        lockedDroneIndex = index
-        lockedAsteroidIndex = nil
+        if !preserveLock || (lockedDroneIndex == nil && lockedAsteroidIndex == nil) {
+            lockedDroneIndex = index
+            lockedAsteroidIndex = nil
+        }
         let scale: Float = drone.isBoss ? 0.55 : 1.0
         if drone.shields > 0.0 {
+            lastHitWasShield = true
             drone.shields = max(0.0, drone.shields - shieldDmg * scale)
             drone.shieldHitFlashTimer = 0.20
-            if drone.shields <= 25.0 {
-                drone.state = .evadeWeave
+            CockpitAudioManager.shared.playHitConfirm(shieldHit: true)
+            if drone.shields <= 25.0 && drone.evadeTimer <= 0.0 && drone.strafeTimer <= 0.0 {
+                drone.evadeTimer = 1.8
             }
         } else {
-            drone.hull = max(0.0, drone.hull - hullDmg * scale)
+            lastHitWasShield = false
+            let actualHullDmg = hullDmg * scale
+            drone.hull = max(0.0, drone.hull - actualHullDmg)
+            CockpitAudioManager.shared.playHitConfirm(shieldHit: false)
+
+            // Real subsystem targeting damage routing (55% of hull damage hits targeted module!)
+            if lockedDroneIndex == index {
+                let subDmg = actualHullDmg * 0.55
+                let subIdx = selectedSubsystemIndex % CombatDroneInstance.subsystems.count
+                if subIdx == 1 && drone.shieldEmitterHP > 0 {
+                    drone.shieldEmitterHP = max(0.0, drone.shieldEmitterHP - subDmg)
+                    if drone.shieldEmitterHP <= 0 && (drone.notifiedDisabledFlags & 1) == 0 {
+                        drone.notifiedDisabledFlags |= 1
+                        onSubsystemDisabled?(drone.callsign, "SHIELD EMITTER")
+                    }
+                } else if subIdx == 2 && drone.thrusterHP > 0 {
+                    drone.thrusterHP = max(0.0, drone.thrusterHP - subDmg)
+                    if drone.thrusterHP <= 0 && (drone.notifiedDisabledFlags & 2) == 0 {
+                        drone.notifiedDisabledFlags |= 2
+                        onSubsystemDisabled?(drone.callsign, "VECTOR THRUSTERS")
+                    }
+                } else if subIdx == 3 && drone.weaponEmitterHP > 0 {
+                    drone.weaponEmitterHP = max(0.0, drone.weaponEmitterHP - subDmg)
+                    if drone.weaponEmitterHP <= 0 && (drone.notifiedDisabledFlags & 4) == 0 {
+                        drone.notifiedDisabledFlags |= 4
+                        onSubsystemDisabled?(drone.callsign, "PULSE EMITTER")
+                    }
+                }
+            }
+
             if drone.hull <= 0.0 {
+                let dist = simd_length(drone.worldPosition - playerWorldPos)
                 drone.state = .destroyed
-                drone.respawnTimer = drone.isBoss ? 14.0 : 6.0
+                drone.respawnTimer = drone.isBoss ? 22.0 : 12.0
                 totalKills += 1
-                CockpitAudioManager.shared.playExplosion()
+                CockpitAudioManager.shared.playExplosion(distanceMetres: dist)
+                ControllerHapticsManager.shared.playExplosion(distanceMetres: dist)
                 heavyImpact.impactOccurred()
                 notifyHaptic.notificationOccurred(.success)
-                // Spawn salvage canister at destroyed pirate position!
-                spawnCanister(
-                    at: drone.worldPosition,
-                    commodityID: "salvage_core",
-                    label: "Ancient Salvage Core",
-                    isMiningOre: false
-                )
+                spawnCanister(at: drone.worldPosition, commodityID: "salvage_core", label: "Ancient Salvage Core", isMiningOre: false)
                 onDroneKilled?(drone.callsign, drone.isBoss)
             }
         }
     }
 
-    private func applyMiningLaser(to asteroid: MineableAsteroidInstance, index: Int, damage: Float) {
+    private func applyMiningLaser(to asteroid: MineableAsteroidInstance, index: Int, damage: Float, preserveLock: Bool) {
         hitMarkerTimer = 0.16
-        lockedAsteroidIndex = index
+        lastHitWasShield = false
+        if !preserveLock || (lockedDroneIndex == nil && lockedAsteroidIndex == nil) {
+            lockedAsteroidIndex = index
+        }
         asteroid.integrity = max(0.0, asteroid.integrity - damage)
 
         if asteroid.integrity <= 50.0 && !asteroid.droppedHalfCanister {
             asteroid.droppedHalfCanister = true
             let offset = SIMD3<Double>(Double.random(in: -14...14), Double.random(in: -10...10), Double.random(in: -14...14))
-            spawnCanister(
-                at: asteroid.worldPosition + offset,
-                commodityID: asteroid.commodityID,
-                label: asteroid.commodityLabel,
-                isMiningOre: true
-            )
+            spawnCanister(at: asteroid.worldPosition + offset, commodityID: asteroid.commodityID, label: asteroid.commodityLabel, isMiningOre: true)
+            CockpitAudioManager.shared.playAsteroidCrack()
             lightImpact.impactOccurred()
         }
 
         if asteroid.integrity <= 0.0 {
-            asteroid.respawnTimer = 14.0
+            asteroid.respawnTimer = 45.0
             asteroid.rootEntity.isEnabled = false
             let offset = SIMD3<Double>(Double.random(in: -12...12), Double.random(in: -8...8), Double.random(in: -12...12))
-            spawnCanister(
-                at: asteroid.worldPosition + offset,
-                commodityID: asteroid.commodityID,
-                label: asteroid.commodityLabel,
-                isMiningOre: true
-            )
-            CockpitAudioManager.shared.playExplosion()
+            spawnCanister(at: asteroid.worldPosition + offset, commodityID: asteroid.commodityID, label: asteroid.commodityLabel, isMiningOre: true)
+            CockpitAudioManager.shared.playAsteroidShatter()
             heavyImpact.impactOccurred()
         }
     }
@@ -835,6 +1028,10 @@ final class CombatSystemManager {
             if drone.respawnTimer <= 0.0 {
                 drone.shields = 100.0
                 drone.hull = 100.0
+                drone.thrusterHP = 100.0
+                drone.shieldEmitterHP = 100.0
+                drone.weaponEmitterHP = 100.0
+                drone.notifiedDisabledFlags = 0
                 drone.state = .orbitPatrol
                 drone.rootEntity.isEnabled = true
             }
@@ -846,23 +1043,31 @@ final class CombatSystemManager {
 
         drone.shieldHitFlashTimer = max(0.0, drone.shieldHitFlashTimer - dt)
         drone.shieldBubbleEntity.isEnabled = drone.shieldHitFlashTimer > 0.0
-        if drone.shieldHitFlashTimer <= 0.0 && drone.shields < 100.0 {
+        if drone.shieldHitFlashTimer <= 0.0 && drone.shields < 100.0 && drone.shieldEmitterHP > 0.0 {
             drone.shields = min(100.0, drone.shields + 2.2 * dt)
         }
 
+        // Drones keep fighting below 30% shields by alternating evade bursts & strafe runs!
         let distToPlayer = simd_length(playerWorldPos - drone.worldPosition)
-        if drone.shields < 30.0 {
+        if drone.evadeTimer > 0.0 {
+            drone.evadeTimer = max(0.0, drone.evadeTimer - dt)
             drone.state = .evadeWeave
-        } else if distToPlayer < 460.0 {
+            if drone.evadeTimer <= 0.0 { drone.strafeTimer = 3.0 }
+        } else if drone.strafeTimer > 0.0 {
+            drone.strafeTimer = max(0.0, drone.strafeTimer - dt)
+            drone.state = distToPlayer < 520.0 ? .strafeAttack : .orbitPatrol
+            if drone.strafeTimer <= 0.0 && drone.shields < 30.0 { drone.evadeTimer = 1.8 }
+        } else if distToPlayer < 500.0 {
             drone.state = .strafeAttack
         } else {
             drone.state = .orbitPatrol
         }
 
-        // Enemy Return Fire during Strafe Attack (< 420m)
+        // Enemy Return Fire during Strafe Attack (< 460m); disabled weapon emitter cuts fire rate 55%
         drone.attackCooldown = max(0.0, drone.attackCooldown - dt)
-        if drone.state == .strafeAttack && distToPlayer < 420.0 && drone.attackCooldown <= 0.0 {
-            drone.attackCooldown = drone.isBoss ? 1.85 : 2.65
+        if drone.state == .strafeAttack && distToPlayer < 460.0 && drone.attackCooldown <= 0.0 {
+            let weaponPenalty: Float = drone.weaponEmitterHP <= 0.0 ? 2.2 : 1.0
+            drone.attackCooldown = (drone.isBoss ? 1.55 : 2.15) * weaponPenalty
             let playerLocal = originFrame.localPosition(for: playerWorldPos)
             let droneLocal = originFrame.localPosition(for: drone.worldPosition)
             let deltaLocal = playerLocal - droneLocal
@@ -873,24 +1078,34 @@ final class CombatSystemManager {
             enemyLaserBolt?.isEnabled = true
             enemyLaserTimer = 0.14
 
-            let rawDamage: Float = drone.isBoss ? 7.5 : 4.5
-            let mitigated = (rawDamage * distributor.shieldDamageMitigation) / max(1.0, shieldBonusMultiplier)
+            let rawDamage: Float = drone.isBoss ? 12.5 : 7.5
+            let mitigated = rawDamage * distributor.shieldDamageMitigation
             playerShieldHitTimer = 0.28
-            CockpitAudioManager.shared.playShieldHit()
+            shieldRegenDelayRemaining = 3.8
 
             if playerShields > 0.0 {
                 playerShields = max(0.0, playerShields - mitigated)
+                if playerShields <= 0.0 {
+                    wasShieldOnline = false
+                    CockpitAudioManager.shared.playShieldCollapse()
+                    ControllerHapticsManager.shared.playHullImpact()
+                } else {
+                    CockpitAudioManager.shared.playShieldHit()
+                    ControllerHapticsManager.shared.playShieldHit()
+                }
             } else {
-                playerHull = max(0.0, playerHull - mitigated * 0.75)
+                CockpitAudioManager.shared.playHullWarning()
+                ControllerHapticsManager.shared.playHullImpact()
+                playerHull = max(0.0, playerHull - mitigated * 0.85)
                 if playerHull <= 0.0 {
-                    playerShields = 100.0
-                    playerHull = 100.0
+                    restorePlayerFull()
                     onPlayerDestroyedRescue?()
                 }
             }
         }
 
-        let t = drone.aiClock * 0.32 + drone.orbitPhaseOffset
+        let t = drone.aiClock * 0.36 + drone.orbitPhaseOffset
+        let speedScale: Float = drone.thrusterHP <= 0.0 ? 0.40 : 1.0
         let targetWorldPos: SIMD3<Double>
         let desiredSpeed: Float
 
@@ -901,25 +1116,25 @@ final class CombatSystemManager {
                 Double(sin(t * 1.1)) * 28.0,
                 Double(sin(t)) * 150.0
             )
-            desiredSpeed = 44.0
+            desiredSpeed = 75.0 * speedScale
 
         case .strafeAttack:
             let strafeOffset = SIMD3<Double>(
-                Double(cos(t * 1.1)) * 180.0,
-                Double(sin(t * 1.4)) * 35.0,
-                Double(sin(t * 1.1)) * 180.0
+                Double(cos(t * 1.15)) * 190.0,
+                Double(sin(t * 1.4)) * 38.0,
+                Double(sin(t * 1.15)) * 190.0
             )
             targetWorldPos = playerWorldPos + strafeOffset
-            desiredSpeed = 54.0
+            desiredSpeed = 94.0 * speedScale
 
         case .evadeWeave:
             let weaveOffset = SIMD3<Double>(
-                Double(sin(t * 1.6)) * 210.0,
-                Double(cos(t * 1.9)) * 55.0,
-                Double(cos(t * 1.5)) * 210.0
+                Double(sin(t * 1.7)) * 220.0,
+                Double(cos(t * 2.0)) * 60.0,
+                Double(cos(t * 1.6)) * 220.0
             )
             targetWorldPos = drone.patrolCenter + weaveOffset
-            desiredSpeed = 66.0
+            desiredSpeed = 115.0 * speedScale
 
         case .destroyed:
             return
