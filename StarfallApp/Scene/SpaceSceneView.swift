@@ -851,8 +851,45 @@ final class SceneController: ObservableObject {
 
         let subsystemName = CombatDroneInstance.subsystems[combat.selectedSubsystemIndex % CombatDroneInstance.subsystems.count]
         let engMult = combat.distributor.engineSpeedMultiplier * commander.thrusterBonusMultiplier
-        let inBlueZone = (spd / max(1.0, flight.spec.maxSpeed * engMult)) >= 0.35 && (spd / max(1.0, flight.spec.maxSpeed * engMult)) <= 0.65
+        let scaledMax = flight.spec.maxSpeed * engMult
+        let scaledBoost = max(1.0, flight.spec.boostSpeed * engMult)
+        let inBlueZone = (spd / max(1.0, scaledMax)) >= 0.35 && (spd / max(1.0, scaledMax)) <= 0.65
+        let blueMinFrac = (0.35 * scaledMax) / scaledBoost
+        let blueMaxFrac = (0.65 * scaledMax) / scaledBoost
         let fsdCountStr = fsdCountdown > 0.0 ? String(format: "DRIVE CHARGING... %.1f s", fsdCountdown) : ""
+
+        var hasAstLock = false
+        var astName = ""
+        var astIntegrity: Float = 100.0
+        var astDistText = "--"
+        var astScreenX: CGFloat = 0.0
+        var astScreenY: CGFloat = 0.0
+        var astOnScreen = false
+        if let aIdx = combat.lockedAsteroidIndex, aIdx < combat.asteroids.count {
+            let ast = combat.asteroids[aIdx]
+            if ast.isIntact {
+                hasAstLock = true
+                astName = ast.name
+                astIntegrity = ast.integrity
+                let deltaA = ast.worldPosition - playerWorldPos.position
+                astDistText = NavigationWaypointManager.formatDistance(simd_length(deltaA))
+                let proj = projectDirectionToScreen(worldDeltaFromPlayer: deltaA)
+                astScreenX = proj.x
+                astScreenY = proj.y
+                astOnScreen = proj.isOnScreen
+            }
+        }
+
+        let promptText: String
+        if canDock {
+            promptText = "[LB+D-UP] DOCK AT STATION"
+        } else if isMassLocked {
+            promptText = "CLEAR STATION (>350M) FOR DRIVE"
+        } else if !wp.supportsLocalJump && wp.targetSystem != nil {
+            promptText = "[LB+D-UP] PHASE TRANSIT"
+        } else {
+            promptText = ""
+        }
 
         return FlightHUDTelemetry(
             shipName: flight.spec.name,
@@ -861,15 +898,20 @@ final class SceneController: ObservableObject {
             credits: commander.data.credits,
             unclaimedBountiesCR: commander.data.unclaimedBountiesCR,
             cargoSummaryText: "\(commander.cargoUsedTons)/\(commander.data.cargoCapacity) T",
+            fuelTons: commander.data.fuelTons,
+            maxFuelTons: commander.data.maxFuelTons,
             statusBannerText: commander.statusBannerMessage,
             radioSender: commander.radioSender,
             radioMessage: commander.radioMessage,
             autopilotStatusText: autopilotMode.statusText,
+            contextualPromptText: promptText,
             isAudioMuted: CockpitAudioManager.shared.isMuted,
             speedMetresPerSec: spd,
-            maxSpeed: flight.spec.maxSpeed * engMult,
-            boostSpeed: flight.spec.boostSpeed * engMult,
+            maxSpeed: scaledMax,
+            boostSpeed: scaledBoost,
             throttle: input.throttle,
+            blueZoneMinFrac: blueMinFrac,
+            blueZoneMaxFrac: blueMaxFrac,
             isInBlueZone: inBlueZone,
             isBoosting: flight.isBoosting,
             boostChargeFraction: flight.boostChargeFraction,
@@ -877,6 +919,7 @@ final class SceneController: ObservableObject {
             autoTrackEnabled: input.autoTrackEnabled,
             hardpointsDeployed: input.hardpointsDeployed,
             landingGearDeployed: input.landingGearDeployed,
+            cargoScoopDeployed: input.cargoScoopDeployed,
             cameraMode: cameraMode,
             isFSDCharging: fsdCountdown > 0.0,
             fsdCountdownText: fsdCountStr,
@@ -916,11 +959,24 @@ final class SceneController: ObservableObject {
             leadScreenX: leadX,
             leadScreenY: leadY,
             showHitMarker: combat.hitMarkerTimer > 0.0,
+            lastHitWasShield: combat.lastHitWasShield,
             showShieldHitFlash: combat.playerShieldHitTimer > 0.0,
             totalKills: commander.data.totalKills,
+            hasLockedAsteroid: hasAstLock,
+            lockedAsteroidName: astName,
+            lockedAsteroidIntegrity: astIntegrity,
+            lockedAsteroidDistanceText: astDistText,
+            lockedAsteroidScreenX: astScreenX,
+            lockedAsteroidScreenY: astScreenY,
+            lockedAsteroidIsOnScreen: astOnScreen,
             playerShields: combat.playerMaxShieldHP > 0 ? (combat.playerShields / combat.playerMaxShieldHP) * 100.0 : 0.0,
             playerHull: combat.playerMaxHullHP > 0 ? (combat.playerHull / combat.playerMaxHullHP) * 100.0 : 0.0,
             weaponCapacitor: combat.weaponCapacitor,
+            weaponHeat: combat.weaponHeat,
+            isWeaponOverheated: combat.isWeaponOverheated,
+            cannonAmmo: combat.cannonAmmo,
+            cannonMaxAmmo: combat.cannonMaxAmmo,
+            cannonReloading: combat.cannonReloadTimer > 0.0,
             sysPips: combat.distributor.sysPips,
             engPips: combat.distributor.engPips,
             wepPips: combat.distributor.wepPips,
@@ -1038,6 +1094,11 @@ struct SpaceSceneView: View {
                     onPipWEP: { sceneController.combat.distributor.allocateWEP() },
                     onPipReset: { sceneController.combat.distributor.reset() },
                     onOpenTuningDrawer: { showTuningDrawer.toggle() },
+                    onOpenPause: {
+                        inputManager.clearTouchFiring()
+                        menuBridge.resetEdgeState()
+                        showPauseMenu = true
+                    },
                     onSelectOverviewItem: { item in
                         sceneController.selectOverviewContact(item, navManager: navManager, commander: commander)
                     },
@@ -1100,6 +1161,7 @@ struct SpaceSceneView: View {
                             responseExponent: $inputManager.responseExponent,
                             modernSteerMode: $inputManager.modernSteerMode,
                             minimalHUDMode: $minimalHUDMode,
+                            debugMetrics: metrics,
                             onResetDefaults: {
                                 sceneController.flight.spec = commander.activeHull.flightSpec
                                 inputManager.deadZone = 0.12
@@ -1117,7 +1179,11 @@ struct SpaceSceneView: View {
                 if showHoloNavMap {
                     HoloNavigationMapView(
                         navManager: navManager,
+                        menuBridge: menuBridge,
                         playerWorldPosition: sceneController.playerWorldPos.position,
+                        hullName: commander.activeHull.name,
+                        fuelTons: commander.data.fuelTons,
+                        maxFuelTons: commander.data.maxFuelTons,
                         isMassLocked: metrics.hud.isMassLocked,
                         onEngageLocalJump: { wp in
                             sceneController.initiateFSDJump(to: wp, commander: commander, navManager: navManager)

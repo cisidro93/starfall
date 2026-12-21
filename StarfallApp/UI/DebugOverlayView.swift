@@ -97,100 +97,84 @@ struct DebugOverlayView: View {
     @ObservedObject var inputManager: ControllerInputManager
     @Binding var showSolSheet: Bool
 
-    private var budgetDotColor: Color {
-        metrics.isWithinFrameBudget ? .green : .orange
+    private var budgetTone: StarfallTone {
+        metrics.isWithinFrameBudget ? .nominal : .caution
     }
 
     private var virtualPadButtonLabel: String {
-        inputManager.isUsingVirtualController ? "Hide Touch Pad" : "Touch Pad"
+        inputManager.isUsingVirtualController ? "HIDE PAD" : "TOUCH PAD"
     }
 
     private var toggleExpandLabel: String {
-        metrics.isExpanded ? "▾ Hide" : "▸ Telemetry"
+        metrics.isExpanded ? "HIDE" : "DIAG"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(budgetDotColor)
-                    .frame(width: 9, height: 9)
-                Text(metrics.fpsText)
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.cyan)
-                Button {
-                    inputManager.toggleVirtualController()
-                } label: {
-                    Text(virtualPadButtonLabel)
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.purple.opacity(0.26))
-                        .foregroundStyle(.purple)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                }
-                Spacer()
-                Button {
-                    metrics.isExpanded.toggle()
-                } label: {
-                    Text(toggleExpandLabel)
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if metrics.isExpanded {
-                DebugMetricRow(label: "ENTITIES", value: metrics.entityCountText)
-                DebugMetricRow(label: "MEMORY", value: metrics.memoryText)
-                DebugMetricRow(label: "THERMAL", value: metrics.thermalText)
-
-                Divider()
-                    .overlay(Color.white.opacity(0.2))
-
-                InputTelemetrySection(
-                    statusText: inputManager.controllerStatusText,
-                    state: inputManager.state,
-                    recentLogs: inputManager.recentLogs
-                )
-
-                Divider()
-                    .overlay(Color.white.opacity(0.2))
-
-                HStack(spacing: 8) {
-                    Button {
-                        inputManager.toggleVirtualController()
-                    } label: {
-                        Text(virtualPadButtonLabel)
-                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.purple.opacity(0.24))
-                            .foregroundStyle(.purple)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-
-                    Button {
-                        showSolSheet = true
-                    } label: {
-                        Text("Nav Map [Y]")
-                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.orange.opacity(0.22))
-                            .foregroundStyle(.orange)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
+        StarfallPanelFrame(
+            tone: budgetTone,
+            isHUD: true,
+            isChamfered: false,
+            showCornerTicks: true
+        ) {
+            VStack(alignment: .leading, spacing: StarfallTheme.Spacing.xs) {
+                headerRow
+                if metrics.isExpanded {
+                    expandedSection
                 }
             }
         }
-        .frame(width: metrics.isExpanded ? 390 : 285, alignment: .leading)
-        .padding(9)
-        .background(Color.black.opacity(0.70))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.cyan.opacity(0.35), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .frame(width: metrics.isExpanded ? 380 : 292, alignment: .leading)
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: StarfallTheme.Spacing.xs) {
+            StarfallStatusPip(label: metrics.fpsText, tone: budgetTone, isActive: true, isFilled: true)
+            Text(metrics.frameTimeText)
+                .font(StarfallTheme.Typography.label)
+                .foregroundStyle(StarfallTheme.Colors.inkSecondary)
+            Spacer(minLength: 0)
+            StarfallTerminalButton(
+                title: virtualPadButtonLabel,
+                tone: inputManager.isUsingVirtualController ? .nominal : .steel,
+                isSelected: inputManager.isUsingVirtualController,
+                action: { inputManager.toggleVirtualController() }
+            )
+            StarfallTerminalButton(
+                title: toggleExpandLabel,
+                tone: .neutral,
+                action: { metrics.isExpanded.toggle() }
+            )
+        }
+    }
+
+    private var expandedSection: some View {
+        VStack(alignment: .leading, spacing: StarfallTheme.Spacing.xs) {
+            Rectangle().fill(StarfallTheme.Colors.hairline).frame(height: StarfallTheme.Border.thin)
+            DebugMetricRow(label: "ENTITIES", value: metrics.entityCountText)
+            DebugMetricRow(label: "MEMORY", value: metrics.memoryText)
+            DebugMetricRow(label: "THERMAL", value: metrics.thermalText)
+
+            Rectangle().fill(StarfallTheme.Colors.hairline).frame(height: StarfallTheme.Border.thin)
+            InputTelemetrySection(
+                statusText: inputManager.controllerStatusText,
+                state: inputManager.state,
+                recentLogs: inputManager.recentLogs
+            )
+
+            Rectangle().fill(StarfallTheme.Colors.hairline).frame(height: StarfallTheme.Border.thin)
+            HStack(spacing: StarfallTheme.Spacing.xs) {
+                StarfallTerminalButton(
+                    title: "NAV CHART [Y]",
+                    tone: .steel,
+                    action: { showSolSheet = true }
+                )
+                StarfallTerminalButton(
+                    title: "CLOSE HUD",
+                    tone: .caution,
+                    action: { metrics.isVisible = false }
+                )
+            }
+        }
     }
 }
 
@@ -200,7 +184,7 @@ private struct InputTelemetrySection: View {
     let recentLogs: [String]
 
     private var rotAxesText: String {
-        String(format: "P:%+.2f  R:%+.2f  Y:%+.2f", state.pitch, state.roll, state.yaw)
+        String(format: "P:%+.2f R:%+.2f Y:%+.2f", state.pitch, state.roll, state.yaw)
     }
 
     private var thrAxesText: String {
@@ -211,31 +195,29 @@ private struct InputTelemetrySection: View {
     private var flagsText: String {
         let fa = state.flightAssistEnabled ? "FA:ON" : "FA:OFF"
         let hp = state.hardpointsDeployed ? "HP:OUT" : "HP:IN"
-        let gear = state.landingGearDeployed ? "GEAR:DN" : "GEAR:UP"
-        let mod = state.isModifierHeld ? "[LB HELD]" : ""
-        return "\(fa) • \(hp) • \(gear) \(mod)"
+        let gear = state.landingGearDeployed ? "GR:DN" : "GR:UP"
+        let scoop = state.cargoScoopDeployed ? "SC:ON" : "SC:OF"
+        return "\(fa) \(hp) \(gear) \(scoop)"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             DebugMetricRow(label: "PAD", value: statusText)
             DebugMetricRow(label: "ATTITUDE", value: rotAxesText)
             DebugMetricRow(label: "THRUST", value: thrAxesText)
             DebugMetricRow(label: "SYSTEMS", value: flagsText)
 
             if !recentLogs.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("INPUT LOG:")
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.mint)
-                    ForEach(Array(recentLogs.prefix(4).enumerated()), id: \.offset) { item in
-                        Text("› \(item.element)")
-                            .font(.system(size: 14, weight: .regular, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.9))
-                            .lineLimit(1)
-                    }
+                Text("INPUT LOG")
+                    .font(StarfallTheme.Typography.label)
+                    .foregroundStyle(StarfallTheme.Colors.accentSteel)
+                    .padding(.top, 2)
+                ForEach(Array(recentLogs.prefix(3).enumerated()), id: \.offset) { item in
+                    Text("> \(item.element)")
+                        .font(StarfallTheme.Typography.body)
+                        .foregroundStyle(StarfallTheme.Colors.inkSecondary)
+                        .lineLimit(1)
                 }
-                .padding(.top, 2)
             }
         }
     }
@@ -246,14 +228,14 @@ private struct DebugMetricRow: View {
     let value: String
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StarfallTheme.Spacing.sm) {
             Text(label)
-                .font(.system(size: 14, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .font(StarfallTheme.Typography.label)
+                .foregroundStyle(StarfallTheme.Colors.inkMuted)
                 .frame(width: 78, alignment: .leading)
             Text(value)
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
+                .font(StarfallTheme.Typography.telemetryValue)
+                .foregroundStyle(StarfallTheme.Colors.inkPrimary)
                 .lineLimit(1)
         }
     }
